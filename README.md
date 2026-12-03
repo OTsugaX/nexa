@@ -14,6 +14,8 @@ Discord por webhook e agora também **pesquisa na web** e tem **modo dev** com l
   allowlist de comandos, dry-run por padrão e reinício só com confirmação.
 - **Resposta a incidentes**: atalhos para versão/atualidade e para perguntas fora do
   pack; o fuzzy de itens não rouba mais perguntas de atualidade.
+- **Núcleo Quantum**: roteamento determinístico com confiança, memória curta por
+  jogador e fronteira RCON com leitura permitida e autorização explícita para ações.
 - **Pacote limpo**: sem segredos, sem `sftpenv/`, sem logs/estado de produção.
 
 ## Estrutura
@@ -22,6 +24,7 @@ Discord por webhook e agora também **pesquisa na web** e tem **modo dev** com l
 nexa/
 ├── watch_bot.py          # cérebro: intenção, pack, status, respostas
 ├── chat_daemon.py        # daemon: log, RCON, relatórios, Discord, crash
+├── nexa_core.py          # roteamento, contexto curto e política de ferramentas
 ├── web.py                # busca web com cache e fallback
 ├── devmode.py            # manutenção autônoma e segura
 ├── config.py             # caminhos, segredos e opções (env)
@@ -34,7 +37,7 @@ nexa/
 ├── docs/                 # diagnósticos e relatórios
 ├── systemd/              # unidade de exemplo + timer opcional do autopilot
 ├── scripts/health.sh     # checagem de heartbeat
-└── tests/                # testes de fumaça (web + devmode)
+└── tests/                # testes offline do núcleo, web e devmode
 ```
 
 ## Instalação rápida
@@ -139,6 +142,8 @@ Diagnósticos e relatórios históricos estão em `docs/`.
 - O modo dev bloqueia leitura/escrita desses arquivos e qualquer caminho fora da raiz.
 - A NEXA não deleta, teleporta nem edita bases. A única remoção autorizada é a
   **interceptação de lag**, sempre avisando no chat antes.
+- No fluxo do bot, consultas RCON são permitidas por allowlist; só `tellraw @a`
+  pode agir e exige autorização explícita. Comandos desconhecidos são negados.
 - O webhook só publica; não lê mensagens do Discord.
 
 ## Testes

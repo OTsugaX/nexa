@@ -47,11 +47,12 @@ do Discord.
 | Componente | Responsabilidade observada | Evidência |
 |---|---|---|
 | `chat_daemon.py` | Faz polling do `logs/latest.log` por SFTP; mantém offset para linhas novas, reconecta quando a sessão cai, mantém logs/heartbeat, atualiza monitoramento, gera relatório de lag a cada 30 minutos e publica respostas/avisos. | `POLL`, `read_new_lines()`, `connect()`, `monitor()`, `relatorio()`, `main()` |
-| `watch_bot.py` | Classifica menções e perguntas, consulta a base local do pack, mantém cooldown/contexto por jogador e formata respostas. Obtém TPS, posição, inventário e lista online por comandos RCON. | `CHAT_RE`, `consultar_pack()`, `responder()`, `rcon()`, `posicao()` |
+| `watch_bot.py` | Classifica menções e perguntas, consulta a base local do pack, mantém cooldown/contexto por jogador e formata respostas. Obtém TPS, posição, inventário e lista online por comandos RCON. | `CHAT_RE`, `route_intent()`, `consultar_pack()`, `responder()`, `rcon()`, `posicao()` |
+| `nexa_core.py` | Oferece roteamento ordenado com confiança, memória curta limitada por jogador e fronteira RCON com política de risco, timeout, retry seguro e circuit breaker. | `IntentRouter`, `PlayerContextStore`, `ToolBoundary` |
 | `data/pack_kb.json` | Índice local consultado para nomes de mods e itens; pode ser reconstruído por `build_kb.py`. | `config.KB_PATH`, `watch_bot._kb()`, `README.md` |
 | `web.py` | Pesquisa opcional em provedores HTTP, usando cache local, limite por provedor, timeout configurável, até três resultados por padrão e leitura limitada da resposta. O fluxo é síncrono e tenta provedores sequencialmente. | `_get()`, `_rate()`, `pesquisar()` |
 | `config.py` | Resolve caminhos e lê opções/credenciais de variáveis de ambiente ou arquivos `.env`; variáveis de ambiente têm precedência. Há compatibilidade para ler credenciais SFTP de XML do FileZilla. | `_aplicar_env()`, `sftp_credenciais()`, `RCON_*`, `SFTP_*`, `WEB_*` |
-| `rcon.py` / RCON em `watch_bot.py` | Abre conexão TCP, autentica com senha e envia comandos do protocolo RCON. É o canal de leitura operacional e de publicação de respostas no jogo. | `rcon.py`, `watch_bot.rcon()` |
+| `rcon.py` / RCON em `watch_bot.py` | O fluxo de bot permite consultas RCON por allowlist e exige autorização explícita para publicar com `tellraw @a`; comandos desconhecidos são negados. Leituras têm timeout de 10 s por tentativa, uma repetição com espera curta e circuit breaker após três chamadas falhas. A CLI independente `rcon.py` não usa essa política. | `rcon.py`, `watch_bot.rcon()`, `nexa_core.ToolBoundary` |
 | Estado e arquivos locais | Estado de agente, cooldowns, conversas, alertas, cache, heartbeat, logs e relatórios ficam sob os diretórios configurados. O estado principal do daemon é salvo por arquivo temporário e `os.replace()`. | `config.py`, `chat_daemon.py` |
 | `devmode.py` | Ferramenta local para status, testes, leitura/escrita, comandos permitidos, deploy e autopilot. A escrita é dry-run sem `--yes`; reinício também requer `NEXA_DEV_ALLOW_RESTART=1`. | `DevMode`, `ALLOW_PREFIX`, `write()`, `run()`, `deploy()` |
 | Discord | Envia POSTs de relatório e aviso a um webhook opcional; quando ausente, fica desligado. Avisos específicos permitem `@everyone`. | `discord_url()`, `discord_enviar()` |
@@ -71,6 +72,27 @@ do Discord.
 O servidor e seus operadores controlam o log, o endpoint RCON e os dados
 retornados. Conteúdo de chat, respostas HTTP, nomes de arquivos remotos e texto de
 exceções devem ser tratados como entrada não confiável.
+
+## Núcleo — fase 3
+
+- `IntentRouter` avalia regras em ordem fixa e retorna intenção mais confiança:
+  sinais explícitos têm confiança de 0,90–0,98; perguntas genéricas 0,55;
+  contexto de follow-up recente 0,72; desconhecido 0,0. A resposta continua
+  usando as regras NEXA existentes, em português, e o fallback desconhecido é
+  determinístico e honesto.
+- `PlayerContextStore` mantém estado isolado por nome de jogador, remove contexto
+  após 30 minutos, limita a 256 jogadores e conserva no máximo seis mensagens.
+  O daemon ainda só admite follow-ups não mencionados dentro da janela atual de
+  cinco minutos; menções explícitas e modo silencioso permanecem inalterados.
+- `ToolBoundary` aplica timeout na operação de transporte RCON, repete apenas
+  leituras transitórias (duas tentativas no total), e abre o circuito após três
+  chamadas falhas por 30 segundos. Ações não são repetidas. O limite do bot
+  permite apenas consultas conhecidas e `tellraw @a`; cada ação precisa receber
+  um motivo de autorização não vazio. Nenhum comando de alteração de mundo é
+  autorizado.
+- Os valores são constantes internas, sem nova configuração. A busca web,
+  SFTP, Discord e a CLI independente `rcon.py` não são envolvidos por esta
+  fronteira; as fases de web security e autonomia permanecem fora deste escopo.
 
 ## Limites de confiança
 
