@@ -321,10 +321,21 @@ def monitor():
         return
 
     m = TPS_RE.search(saida)
-    tps = float(m.group(1)) if m else 20.0
     mm = re.search(r"([\d.]+) ms per tick", saida)
-    ms = float(mm.group(1)) if mm else 0.0
-    METRICS.set_server_metrics(tps, ms)
+    parsed_tps = parsed_ms = None
+    try:
+        if m:
+            parsed_tps = float(m.group(1))
+        if mm:
+            parsed_ms = float(mm.group(1))
+    except ValueError:
+        parsed_tps = parsed_ms = None
+    tps = parsed_tps if parsed_tps is not None else 20.0
+    ms = parsed_ms if parsed_ms is not None else 0.0
+    if parsed_tps is not None and parsed_ms is not None:
+        METRICS.set_server_metrics(parsed_tps, parsed_ms)
+    else:
+        METRICS.set_server_metrics(None, None)
     wb.LAST_TPS = tps
 
     tops = []
