@@ -100,6 +100,87 @@ class TestSftpLogReads(unittest.TestCase):
         self.assertEqual(lines, ["new log"])
         self.assertEqual((offset, pending), (8, b""))
 
+    def test_invalid_utf8_is_replaced_without_losing_partial_line(self):
+        sftp = FakeSFTP(b"broken-\xff\npartial")
+        lines, offset, pending = chat_daemon.read_log_chunk(sftp, 0)
+        self.assertEqual(lines, ["broken-\ufffd"])
+        self.assertEqual(pending, b"partial")
+
+        sftp.data += b"-line\n"
+        lines, _offset, pending = chat_daemon.read_log_chunk(sftp, offset, pending)
+        self.assertEqual(lines, ["partial-line"])
+        self.assertEqual(pending, b"")
+
+    def test_disconnect_error_is_visible_and_a_new_connection_can_read(self):
+        class DisconnectedSFTP(FakeSFTP):
+            def open(self, _path, _mode):
+                raise OSError("synthetic disconnect")
+
+        with self.assertRaisesRegex(OSError, "synthetic disconnect"):
+            chat_daemon.read_log_chunk(DisconnectedSFTP(b"lost\n"), 0)
+
+        recovered = FakeSFTP(b"recovered\n")
+        lines, offset, pending = chat_daemon.read_log_chunk(recovered, 0)
+        self.assertEqual(lines, ["recovered"])
+        self.assertEqual((offset, pending), (10, b""))
+
+    def test_daemon_reconnects_after_sftp_connect_failure(self):
+        class EmptySFTP(FakeSFTP):
+            def listdir_attr(self, _path):
+                return []
+
+            def close(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            fake = EmptySFTP(b"")
+            connect_calls = []
+
+            def connect_then_recover():
+                connect_calls.append(True)
+                if len(connect_calls) == 1:
+                    raise OSError("synthetic disconnect")
+                return fake, None
+
+            sleep_calls = []
+
+            def stop_after_recovery(delay):
+                sleep_calls.append(delay)
+                if len(sleep_calls) == 3:
+                    raise KeyboardInterrupt
+
+            paths = {
+                "PIDFILE": root / "nexa.pid",
+                "HEARTBEAT": root / "heartbeat",
+                "STATE_FILE": root / "state.json",
+                "CHAT_LIVE": root / "chat.log",
+                "MENTION_LOG": root / "mentions.log",
+                "REPLY_LOG": root / "replies.log",
+            }
+            with (
+                patch.object(chat_daemon.config, "garantir_dirs"),
+                patch.object(chat_daemon, "carregar_estado", return_value={}),
+                patch.object(chat_daemon, "connect", side_effect=connect_then_recover),
+                patch.object(chat_daemon, "log") as log,
+                patch.object(chat_daemon.METRICS, "increment") as increment,
+                patch.object(chat_daemon.random, "uniform", return_value=0.25),
+                patch.object(chat_daemon.time, "sleep", side_effect=stop_after_recovery),
+                patch.multiple(chat_daemon, **{key: str(value) for key, value in paths.items()}),
+            ):
+                with self.assertRaises(KeyboardInterrupt):
+                    chat_daemon.main()
+
+            self.assertEqual(len(connect_calls), 2)
+            self.assertEqual(len(sleep_calls), 3)
+            self.assertEqual(sleep_calls[0], 0.25)
+            self.assertEqual(sleep_calls[1], chat_daemon.POLL)
+            self.assertEqual(sleep_calls[2], chat_daemon.POLL)
+            increment.assert_called_once_with("reconnections")
+            self.assertTrue(
+                any(call.args[0] == "SFTP reconnection scheduled" for call in log.call_args_list)
+            )
+
 
 class TestStateRecovery(unittest.TestCase):
     def test_corrupt_state_is_quarantined_and_original_bytes_preserved(self):
@@ -124,6 +205,28 @@ class TestStateRecovery(unittest.TestCase):
         with patch("builtins.open", side_effect=PermissionError("denied")):
             with self.assertRaises(PermissionError):
                 chat_daemon.carregar_estado()
+
+
+class TestChatRateLimit(unittest.TestCase):
+    def test_one_hundred_messages_per_minute_are_capped_by_sliding_window(self):
+        attempts = {}
+        accepted = 0
+        blocked = 0
+        for index in range(100):
+            timestamp = index * 60 / 100
+            if chat_daemon.admit_chat_message(attempts, "SyntheticPlayer", timestamp):
+                accepted += 1
+            else:
+                blocked += 1
+
+        self.assertEqual((accepted, blocked), (8, 92))
+
+    def test_rate_limit_releases_messages_after_window_expires(self):
+        attempts = {}
+        for timestamp in range(chat_daemon.CHAT_RATE_LIMIT):
+            self.assertTrue(chat_daemon.admit_chat_message(attempts, "Player", timestamp))
+        self.assertFalse(chat_daemon.admit_chat_message(attempts, "Player", 59))
+        self.assertTrue(chat_daemon.admit_chat_message(attempts, "Player", 60))
 
 
 if __name__ == "__main__":
