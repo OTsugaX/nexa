@@ -125,6 +125,27 @@ class TestDevMode(unittest.TestCase):
         with self.assertRaises(devmode.DevError):
             self.dev.run(["rm", "-rf", "/"])
 
+    def test_git_diff_no_index_is_never_passed_to_subprocess(self):
+        with patch.object(devmode.subprocess, "run") as process:
+            with self.assertRaises(devmode.DevError):
+                self.dev.run(
+                    ["git", "diff", "--no-index", "a.txt", "/tmp/outside.txt"],
+                )
+        process.assert_not_called()
+
+    def test_git_safe_command_rejects_outside_root_operand_before_subprocess(self):
+        outside = Path(self.tmp.name).parent / "outside-git-target.txt"
+        outside.write_text("outside")
+        try:
+            with patch.object(devmode.subprocess, "run") as process:
+                with self.assertRaises(devmode.DevError):
+                    self.dev.run(
+                        ["git", "diff", "--", str(outside)],
+                    )
+            process.assert_not_called()
+        finally:
+            outside.unlink(missing_ok=True)
+
     def test_systemctl_nao_pode_alterar_outro_servico(self):
         self.dev.allow_restart = True
         with patch.object(devmode.subprocess, "run") as process:
@@ -194,6 +215,23 @@ class TestDevMode(unittest.TestCase):
             report = self.dev.incident()
         self.assertEqual(report["timeline"][0]["event"], "SFTP connection lost")
         self.assertIn("primeira falha", report["recommendation"])
+
+    def test_incident_rejects_symlinked_log_outside_root(self):
+        with tempfile.TemporaryDirectory() as outside_dir:
+            outside = Path(outside_dir) / "chat_daemon.out"
+            outside.write_text(
+                '{"timestamp":"2026-12-03T10:00:00Z","event":"outside",'
+                '"result":"failure","details":{}}\n'
+            )
+            logs = self.root / "logs"
+            logs.mkdir(parents=True, exist_ok=True)
+            link = logs / "chat_daemon.out"
+            try:
+                link.symlink_to(outside)
+            except (OSError, NotImplementedError) as error:
+                self.skipTest(f"symlinks unavailable: {type(error).__name__}")
+            with self.assertRaisesRegex(devmode.DevError, "symlink"):
+                self.dev.incident()
 
     def test_autopilot_backoff_cap_circuit_and_reset(self):
         self.dev.allow_restart = True

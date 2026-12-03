@@ -114,8 +114,39 @@ class DevMode:
             raise DevError(f"arquivo sensivel/bloqueado: {nome}")
         return p
 
+    def _assert_safe_log_path(self, path: Path) -> None:
+        root = self.root.resolve()
+        logs = (root / "logs").resolve()
+        try:
+            lexical = path.absolute()
+            lexical.relative_to(root)
+        except ValueError:
+            raise DevError(f"log fora da raiz: {path}") from None
+        try:
+            lexical.relative_to(logs)
+        except ValueError:
+            raise DevError(f"log fora do diretorio permitido: {path}") from None
+
+        current = root
+        try:
+            for component in lexical.relative_to(root).parts:
+                current = current / component
+                if current.is_symlink():
+                    raise DevError(f"log symlink bloqueado: {path}")
+        except ValueError:
+            raise DevError(f"log fora da raiz: {path}") from None
+
+        try:
+            resolved = lexical.resolve()
+            resolved.relative_to(root)
+        except (OSError, RuntimeError, ValueError):
+            raise DevError(f"log redireciona fora da raiz: {path}") from None
+        if lexical.exists() and (not lexical.is_file() or lexical.is_dir()):
+            raise DevError(f"log nao e arquivo regular: {path}")
+
     def _log(self, acao: str, ok: bool, detalhe: str = "") -> None:
         try:
+            self._assert_safe_log_path(self.log_path)
             self.log_path.parent.mkdir(parents=True, exist_ok=True)
             with self.log_path.open("a", encoding="utf-8") as f:
                 f.write(json.dumps({
@@ -289,13 +320,47 @@ class DevMode:
         return f"restaurado: {rel}\nbackup_atual: {recovery_id}"
 
     # ------------------------------------------------------------ comandos
+    def _validate_git_read_arguments(self, argv: list[str]) -> bool:
+        if "--no-index" in argv or any(
+            arg.startswith("--no-index=") for arg in argv
+        ):
+            raise DevError("git diff --no-index bloqueado")
+        if any(arg in {"--ext-diff", "--textconv"}
+               or arg.startswith("--output=") for arg in argv):
+            return False
+
+        subcommand = argv[1]
+        if subcommand not in {"status", "diff", "log", "show", "rev-parse"}:
+            return False
+        for arg in argv[2:]:
+            if arg in {"-C", "--git-dir", "--work-tree", "--output", "-o",
+                       "--paginate", "--no-pager"}:
+                return False
+            if arg.startswith("--output="):
+                return False
+            if arg.startswith("-"):
+                continue
+            if subcommand in {"log", "show", "rev-parse"}:
+                if arg.startswith(("HEAD", "origin/", "refs/")):
+                    continue
+            try:
+                resolved = (self.root / arg).resolve()
+                resolved.relative_to(self.root)
+            except (OSError, RuntimeError, ValueError):
+                raise DevError(f"git path operand fora da raiz: {arg}") from None
+            if ".." in Path(arg).parts:
+                raise DevError(f"git path operand fora da raiz: {arg}")
+            if resolved.is_symlink():
+                raise DevError(f"git path operand symlink bloqueado: {arg}")
+        return True
+
     def _read_only_command(self, exe: str, argv: list[str]) -> bool:
         normalized = [exe, *argv[1:]]
         if exe == "git" and len(argv) > 1:
-            if any(arg in {"-C", "--git-dir", "--work-tree", "--output", "-o"}
-                   or arg.startswith("--output=") for arg in argv[1:]):
-                return False
-            return argv[1] in {"status", "diff", "log", "show", "rev-parse"}
+            try:
+                return self._validate_git_read_arguments(argv)
+            except DevError:
+                raise
         if exe == "systemctl" and len(argv) == 4:
             return normalized in (
                 ["systemctl", "--user", "status", self.service],
@@ -568,6 +633,11 @@ class DevMode:
         )
         timeline = []
         for path in paths:
+            try:
+                self._assert_safe_log_path(path)
+            except DevError:
+                self._log("incident", False, f"log bloqueado: {path.name}")
+                raise
             try:
                 with path.open("rb") as stream:
                     stream.seek(0, os.SEEK_END)
