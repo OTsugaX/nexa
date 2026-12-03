@@ -143,6 +143,14 @@ python devmode.py autopilot     # diagnostica; só reinicia com --yes
 Relatórios de lag ficam em `relatorios/` e são publicados a cada 30 min.
 Diagnósticos e relatórios históricos estão em `docs/`.
 
+O daemon lê `logs/latest.log` em blocos de até 256 KB, mantém linhas parciais de até
+64 KB entre leituras e reinicia o offset quando detecta truncamento/rotação. Linhas
+maiores são descartadas até o próximo newline, sem perder as linhas seguintes. Falhas
+SFTP mantêm o daemon vivo com backoff exponencial com jitter (até 60 s), reiniciado
+após conexão bem-sucedida. Se `data/agent_state.json` estiver com JSON inválido, o
+daemon registra o problema, move os bytes originais para um arquivo `.corrupt-*` e
+inicia com estado seguro vazio; erros comuns de leitura continuam visíveis.
+
 ## Segurança
 
 - Nunca comite `config.env`, `rcon.env`, `sftp.env`, `discord_webhook.txt`,
@@ -159,6 +167,8 @@ Diagnósticos e relatórios históricos estão em `docs/`.
   **interceptação de lag**, sempre avisando no chat antes.
 - No fluxo do bot, consultas RCON são permitidas por allowlist; só `tellraw @a`
   pode agir e exige autorização explícita. Comandos desconhecidos são negados.
+  Leituras allowlisted podem ser repetidas após falha; respostas de chat e ações
+  mutáveis têm uma única tentativa e nunca são reproduzidas após possível envio.
 - O webhook só publica; não lê mensagens do Discord.
 
 ## Testes
@@ -169,4 +179,5 @@ python -m unittest discover -s tests -v
 
 Cobrem: cache/falha de provedor, HTTP simulado (200/429/500/timeout), limpeza de HTML,
 fila web não bloqueante, limpeza de consulta no Modrinth, path traversal, bloqueio de
-segredos, backup de escrita, dry-run e allowlist de comandos.
+segredos, backup de escrita, dry-run, allowlist de comandos e resiliência SFTP/estado
+com mocks locais.
