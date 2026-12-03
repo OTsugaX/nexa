@@ -1,0 +1,11 @@
+[Unit]
+Description=NEXA 2.0 - roda o autopilot do modo dev a cada 10 min
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=10min
+AccuracySec=30s
+Unit=nexa-devmode.service
+
+[Install]
+WantedBy=timers.target

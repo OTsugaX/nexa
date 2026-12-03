@@ -1,0 +1,17 @@
+[Unit]
+Description=NEXA 2.0 - bot de chat do Minecraft
+After=network-online.target
+
+[Service]
+Type=simple
+Environment=NEXA_HOME=%h/nexa
+WorkingDirectory=%h/nexa
+ExecStart=%h/nexa/.venv/bin/python %h/nexa/chat_daemon.py
+Restart=always
+RestartSec=10
+Environment=PYTHONUNBUFFERED=1
+StandardOutput=append:%h/nexa/logs/service.log
+StandardError=append:%h/nexa/logs/service.log
+
+[Install]
+WantedBy=default.target

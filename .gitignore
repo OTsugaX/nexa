@@ -1,0 +1,20 @@
+# segredos e configuracao local
+config.env
+rcon.env
+sftp.env
+discord_webhook.txt
+*.pid
+
+# estado, cache e logs
+logs/
+data/cache/
+__pycache__/
+*.pyc
+devmode-backups/
+relatorios/
+
+# editores
+.venv/
+.idea/
+.vscode/
+.DS_Store

@@ -1,0 +1,11 @@
+[Unit]
+Description=NEXA 2.0 - autopilot do modo dev (testa e reinicia se cair)
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=NEXA_HOME=%h/nexa
+Environment=NEXA_DEV_ALLOW_RESTART=1
+WorkingDirectory=%h/nexa
+ExecStart=%h/nexa/.venv/bin/python %h/nexa/devmode.py autopilot --yes
+Nice=10

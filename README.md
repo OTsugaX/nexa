@@ -1,0 +1,151 @@
+# NEXA 2.0
+
+Assistente autônoma para servidor Minecraft (NeoForge 1.21.1 / pack **Infinity Legacy II**).
+Lê o chat pelo log do servidor, responde por RCON, mede TPS/lag, publica relatórios no
+Discord por webhook e agora também **pesquisa na web** e tem **modo dev** com limites.
+
+## O que mudou na 2.0
+
+- **Configuração portátil**: nada de caminho absoluto nem senha no código. Tudo em
+  `config.py` + arquivos `.env` (ou variáveis de ambiente).
+- **Busca web**: Modrinth, Wikipedia, GitHub, SearXNG/Brave (opcionais) e DuckDuckGo
+  como último recurso. Cache de 6 h, timeout curto, resposta com fonte.
+- **Modo dev autônomo** (`devmode.py`): status, testes, leitura/escrita com backup,
+  allowlist de comandos, dry-run por padrão e reinício só com confirmação.
+- **Resposta a incidentes**: atalhos para versão/atualidade e para perguntas fora do
+  pack; o fuzzy de itens não rouba mais perguntas de atualidade.
+- **Pacote limpo**: sem segredos, sem `sftpenv/`, sem logs/estado de produção.
+
+## Estrutura
+
+```
+nexa/
+├── watch_bot.py          # cérebro: intenção, pack, status, respostas
+├── chat_daemon.py        # daemon: log, RCON, relatórios, Discord, crash
+├── web.py                # busca web com cache e fallback
+├── devmode.py            # manutenção autônoma e segura
+├── config.py             # caminhos, segredos e opções (env)
+├── rcon.py               # cliente RCON de linha de comando
+├── build_kb.py           # reconstrói data/pack_kb.json
+├── data/
+│   ├── pack_kb.json      # 39 mil itens indexados (não reconstruir sem necessidade)
+│   └── remote_meta.json  # metadados dos jars do servidor
+├── assets/               # avatar do webhook
+├── docs/                 # diagnósticos e relatórios
+├── systemd/              # unidade de exemplo + timer opcional do autopilot
+├── scripts/health.sh     # checagem de heartbeat
+└── tests/                # testes de fumaça (web + devmode)
+```
+
+## Instalação rápida
+
+Requisitos: Python 3.10+, `paramiko`. O servidor precisa ter RCON habilitado e acesso
+SFTP ao `logs/latest.log`.
+
+```bash
+cd /caminho/da/nexa
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -r requirements.txt
+
+cp config.env.example config.env
+cp rcon.env.example rcon.env
+cp sftp.env.example sftp.env
+chmod 600 config.env rcon.env sftp.env
+# edite os três arquivos com host/porta/usuário/senha
+```
+
+Teste sem iniciar o daemon:
+
+```bash
+python devmode.py status
+python devmode.py test
+python rcon.py "list"
+python web.py "jei versao"
+```
+
+### Serviço systemd (usuário)
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp systemd/nexa-chat.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now nexa-chat.service
+```
+
+O unit de exemplo assume `~/nexa` e `~/nexa/.venv`. Ajuste `NEXA_HOME`, `WorkingDirectory`
+e `ExecStart` se instalou em outro lugar.
+
+### Autopilot (opcional)
+
+O timer roda `devmode.py autopilot --yes` a cada 10 min. Ele só reinicia o serviço se
+os testes passarem e o serviço estiver inativo; se estiver tudo ok, não faz nada.
+
+```bash
+cp systemd/nexa-devmode.service systemd/nexa-devmode.timer ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now nexa-devmode.timer
+systemctl --user list-timers nexa-devmode.timer
+```
+
+Sem `NEXA_DEV_ALLOW_RESTART=1` (já vem no unit) o autopilot apenas diagnostica.
+
+## Configuração
+
+Prioridade: **variável de ambiente > `*.env` > default**. Nenhum segredo é impresso em log.
+
+| Variável | Default | Para que serve |
+|---|---|---|
+| `NEXA_HOME` | pasta do `config.py` | raiz do projeto |
+| `NEXA_RCON_HOST` / `PORT` / `PASS` | `127.0.0.1:25575` / vazio | RCON do servidor |
+| `NEXA_SFTP_HOST` / `PORT` / `USER` / `PASS` | vazio | acesso ao `logs/latest.log` |
+| `NEXA_SFTP_XML` | FileZilla do usuário | fallback de credenciais (compatibilidade) |
+| `NEXA_WEB_TIMEOUT` | `6` | timeout de cada provedor |
+| `NEXA_WEB_CACHE_TTL` | `21600` | validade do cache web (6 h) |
+| `NEXA_WEB_MAX_RESULTS` | `3` | resultados por busca |
+| `NEXA_WEB_AUTO` | `0` | busca automática em perguntas fora do pack |
+| `NEXA_SEARX_URL` | vazio | instância SearXNG com `format=json` |
+| `NEXA_BRAVE_KEY` | vazio | chave da API Brave Search |
+| `NEXA_MODS_LOCAL` | PrismLauncher | pasta dos mods para `build_kb.py` |
+| `NEXA_DEV_ROOT` | `NEXA_HOME` | raiz permitida no modo dev |
+| `NEXA_DEV_ALLOW_RESTART` | `0` | libera `systemctl restart` no modo dev |
+
+### Discord
+
+1. Crie um webhook no canal (Configurações → Integrações → Webhooks).
+2. Salve a URL em `discord_webhook.txt` (uma linha, `chmod 600`). **Não versionar.**
+3. Teste: `python chat_daemon.py --discord-teste`.
+4. Avatar: `python chat_daemon.py --discord-avatar assets/nexa_avatar.png`.
+
+Sem o arquivo, o Discord fica desligado e o resto continua funcionando.
+
+## Operação
+
+```bash
+python devmode.py status        # serviço, disco, config (sem segredos)
+python devmode.py test          # compileall + unittest
+python devmode.py selfcheck     # status + testes + git
+python devmode.py autopilot     # diagnostica; só reinicia com --yes
+./scripts/health.sh             # heartbeat recente?
+```
+
+Relatórios de lag ficam em `relatorios/` e são publicados a cada 30 min.
+Diagnósticos e relatórios históricos estão em `docs/`.
+
+## Segurança
+
+- Nunca comite `config.env`, `rcon.env`, `sftp.env`, `discord_webhook.txt`,
+  `devmode-backups/`, `logs/`, `data/cache/` nem `*.pid`.
+- O modo dev bloqueia leitura/escrita desses arquivos e qualquer caminho fora da raiz.
+- A NEXA não deleta, teleporta nem edita bases. A única remoção autorizada é a
+  **interceptação de lag**, sempre avisando no chat antes.
+- O webhook só publica; não lê mensagens do Discord.
+
+## Testes
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+Cobrem: cache/falha de provedor, limpeza de consulta no Modrinth, path traversal,
+bloqueio de segredos, backup de escrita, dry-run e allowlist de comandos.
