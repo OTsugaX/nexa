@@ -46,6 +46,7 @@ _ASYNC_LOCK = threading.Lock()
 _ASYNC_WORKER = None
 _LOG = logging.getLogger(__name__)
 _MAX_REDIRECTS = 5
+_CROSS_ORIGIN_SAFE_HEADERS = {"accept", "user-agent"}
 _METADATA_ADDRESSES = {
     ipaddress.ip_address("100.100.100.200"),
     ipaddress.ip_address("168.63.129.16"),
@@ -278,11 +279,7 @@ def _get(
                 cabecalhos = {
                     chave: valor
                     for chave, valor in cabecalhos.items()
-                    if chave.lower() not in {
-                        "authorization",
-                        "cookie",
-                        "proxy-authorization",
-                    }
+                    if chave.lower() in _CROSS_ORIGIN_SAFE_HEADERS
                 }
             destino_url = novo_url
             continue

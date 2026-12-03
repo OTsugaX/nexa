@@ -170,6 +170,58 @@ class TestWeb(unittest.TestCase):
                 web._get("https://search.test/search")
         abrir.assert_called_once()
 
+    def test_redirect_cross_origin_nao_encaminha_credenciais_customizadas(self):
+        redirecionamento = HTTPError(
+            "https://api.search.test/search",
+            302,
+            "redirect",
+            {"Location": "https://redirect.test/collect"},
+            io.BytesIO(),
+        )
+        respostas_dns = {
+            "api.search.test": [
+                (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", 443))
+            ],
+            "redirect.test": [
+                (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.35", 443))
+            ],
+        }
+        requisicoes = []
+        resposta = io.BytesIO(b"ok")
+
+        def responder(req, _timeout, _destino):
+            requisicoes.append(req)
+            if len(requisicoes) == 1:
+                raise redirecionamento
+            return resposta
+
+        with mock.patch.object(
+            web.socket,
+            "getaddrinfo",
+            side_effect=lambda host, *_args, **_kwargs: respostas_dns[host],
+        ), mock.patch.object(web, "_abrir_validado", side_effect=responder):
+            self.assertEqual(
+                web._get(
+                    "https://api.search.test/search",
+                    headers={
+                        "X-Subscription-Token": "secret-token",
+                        "Authorization": "Bearer secret",
+                        "Accept": "application/json",
+                        "X-Trace-Id": "trace",
+                    },
+                ),
+                b"ok",
+            )
+
+        self.assertEqual(len(requisicoes), 2)
+        headers_segundo_hop = {
+            chave.lower(): valor for chave, valor in requisicoes[1].header_items()
+        }
+        self.assertNotIn("x-subscription-token", headers_segundo_hop)
+        self.assertNotIn("authorization", headers_segundo_hop)
+        self.assertNotIn("x-trace-id", headers_segundo_hop)
+        self.assertEqual(headers_segundo_hop["accept"], "application/json")
+
     def test_http_429_e_500_fazem_fallback_de_provedor(self):
         for status in (429, 500):
             with self.subTest(status=status):
