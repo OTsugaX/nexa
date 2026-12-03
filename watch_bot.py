@@ -16,6 +16,7 @@ import time
 import unicodedata
 
 import config
+from observability import METRICS
 import web
 from nexa_core import IntentRouter, ToolBoundary, authorize_action
 
@@ -336,23 +337,30 @@ def _rcon_raw(command, timeout):
 def rcon(command, *, authorization=None):
     """Run an allowlisted read command or an explicitly authorized chat action."""
     command = (command or "").strip()
-    if command in {"list", "polycore lag"} or re.fullmatch(
-        r"data get entity [A-Za-z0-9_]{1,16} "
-        r"(?:Pos|Dimension|SelectedItemSlot|Inventory\[\{Slot:-?\d+b\}\])",
-        command,
-    ):
-        risk = "read"
-    elif command.startswith("tellraw @a "):
-        risk = "action"
-    else:
-        raise PermissionError("RCON command is not in the NEXA tool allowlist")
-    return TOOL_BOUNDARY.run(
-        "rcon",
-        lambda timeout: _rcon_raw(command, timeout),
-        risk=risk,
-        authorization=authorization,
-        timeout=10,
-    )
+    started = time.monotonic()
+    try:
+        if command in {"list", "polycore lag"} or re.fullmatch(
+            r"data get entity [A-Za-z0-9_]{1,16} "
+            r"(?:Pos|Dimension|SelectedItemSlot|Inventory\[\{Slot:-?\d+b\}\])",
+            command,
+        ):
+            risk = "read"
+        elif command.startswith("tellraw @a "):
+            risk = "action"
+        else:
+            raise PermissionError("RCON command is not in the NEXA tool allowlist")
+        return TOOL_BOUNDARY.run(
+            "rcon",
+            lambda timeout: _rcon_raw(command, timeout),
+            risk=risk,
+            authorization=authorization,
+            timeout=10,
+        )
+    except PermissionError:
+        METRICS.increment("blocks")
+        raise
+    finally:
+        METRICS.observe_latency((time.monotonic() - started) * 1000)
 
 
 def _read(s):

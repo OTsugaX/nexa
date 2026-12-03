@@ -143,6 +143,15 @@ python devmode.py autopilot     # diagnostica; só reinicia com --yes
 Relatórios de lag ficam em `relatorios/` e são publicados a cada 30 min.
 Diagnósticos e relatórios históricos estão em `docs/`.
 
+### Observabilidade e incidentes
+
+`python devmode.py status` mostra o estado local, TPS/MSPT, latência observada,
+falhas por provedor, reconexões e bloqueios, sem credenciais nem caminhos locais.
+Os eventos operacionais ficam em `logs/chat_daemon.out` como JSON Lines; o arquivo
+tem limite de 2 MB e mantém uma rotação (`.old`). Para investigar, confira primeiro
+o status e os eventos recentes de falha/reconexão; as métricas são apenas leitura e
+não reiniciam serviços nem acionam integrações.
+
 O daemon lê `logs/latest.log` em blocos de até 256 KB, mantém linhas parciais de até
 64 KB entre leituras e reinicia o offset quando detecta truncamento/rotação. Linhas
 maiores são descartadas até o próximo newline, sem perder as linhas seguintes. Falhas

@@ -63,6 +63,29 @@ class TestReconnectBackoff(unittest.TestCase):
         self.assertEqual(backoff.next_delay(), 0.5)
 
 
+class TestServerMetrics(unittest.TestCase):
+    def test_monitor_updates_tps_and_mspt_metrics(self):
+        with patch.object(chat_daemon.wb, "rcon", return_value="19 TPS\n52 ms per tick"), \
+             patch.object(chat_daemon.METRICS, "set_server_metrics") as metrics:
+            chat_daemon.monitor()
+
+        metrics.assert_called_once_with(19.0, 52.0)
+
+    def test_monitor_marks_metrics_unavailable_for_empty_or_malformed_output(self):
+        for output in (
+            "",
+            "server response unavailable",
+            "19 TPS\nnot-a-number ms per tick",
+            "19.2.3 TPS\n52 ms per tick",
+        ):
+            with self.subTest(output=output), \
+                 patch.object(chat_daemon.wb, "rcon", return_value=output), \
+                 patch.object(chat_daemon.METRICS, "set_server_metrics") as metrics:
+                chat_daemon.monitor()
+
+            metrics.assert_called_once_with(None, None)
+
+
 class TestSftpLogReads(unittest.TestCase):
     def test_reads_are_bounded_and_partial_lines_are_reassembled(self):
         sftp = FakeSFTP(b"first\nsec")
