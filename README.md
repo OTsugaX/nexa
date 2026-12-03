@@ -82,17 +82,22 @@ e `ExecStart` se instalou em outro lugar.
 
 ### Autopilot (opcional)
 
-O timer roda `devmode.py autopilot --yes` a cada 10 min. Ele só reinicia o serviço se
-os testes passarem e o serviço estiver inativo; se estiver tudo ok, não faz nada.
+O timer roda `devmode.py autopilot --yes` a cada 10 min. O autopilot só reinicia o
+serviço se os testes passarem, o serviço estiver inativo e `NEXA_DEV_ALLOW_RESTART=1`.
+Ele limita cada ciclo a três tentativas, usa backoff de 60 s até 10 min e abre o
+circuito por 30 min após falhas repetidas. O estado fica em
+`logs/autopilot-state.json`; falhas de auditoria ou estado bloqueiam a ação.
 
 ```bash
 cp systemd/nexa-devmode.service systemd/nexa-devmode.timer ~/.config/systemd/user/
 systemctl --user daemon-reload
+# A linha NEXA_DEV_ALLOW_RESTART=1 no unit autoriza reinício; remova-a para diagnóstico.
 systemctl --user enable --now nexa-devmode.timer
 systemctl --user list-timers nexa-devmode.timer
 ```
 
-Sem `NEXA_DEV_ALLOW_RESTART=1` (já vem no unit) o autopilot apenas diagnostica.
+Sem a autorização explícita no unit, o autopilot apenas diagnostica. `autopilot` sem
+`--yes` é sempre dry-run; não habilite o timer se não quiser reinícios automáticos.
 
 ## Configuração
 
@@ -120,6 +125,11 @@ do FileZilla não são importadas automaticamente.
 | `NEXA_MODS_LOCAL` | PrismLauncher | pasta dos mods para `build_kb.py` |
 | `NEXA_DEV_ROOT` | `NEXA_HOME` | raiz permitida no modo dev |
 | `NEXA_DEV_ALLOW_RESTART` | `0` | libera `systemctl restart` no modo dev |
+| `NEXA_DEV_AUTOPILOT_MAX_ATTEMPTS` | `3` | tentativas por ciclo do circuit breaker (1–10) |
+| `NEXA_DEV_AUTOPILOT_BACKOFF_BASE` | `60` | espera inicial entre falhas, em segundos |
+| `NEXA_DEV_AUTOPILOT_BACKOFF_MAX` | `600` | teto do backoff exponencial, em segundos |
+| `NEXA_DEV_AUTOPILOT_COOLDOWN` | `1800` | circuito aberto após o limite, em segundos (mín. 60) |
+| `NEXA_HEARTBEAT_LIMITE` | `180` | idade máxima do heartbeat local, em segundos |
 
 ### Discord
 
@@ -137,8 +147,18 @@ python devmode.py status        # serviço, disco, config (sem segredos)
 python devmode.py test          # compileall + unittest
 python devmode.py selfcheck     # status + testes + git
 python devmode.py autopilot     # diagnostica; só reinicia com --yes
+python devmode.py health        # health check local pelo heartbeat
+python devmode.py incident      # linha do tempo local e recomendação
 ./scripts/health.sh             # heartbeat recente?
 ```
+
+`write` e `rollback` exibem dry-run por padrão. A confirmação `--yes` grava/restaura
+somente destinos dentro da raiz; antes de cada escrita, um backup é copiado e
+verificado em `devmode-backups/`. Para restaurar, use o `backup_id` exibido por
+`write`: `python devmode.py rollback arquivo.txt --backup ID --yes`. O rollback também
+salva e verifica o estado atual antes de restaurar. Comandos de `run` fora das
+consultas allowlisted são dry-run sem `--yes`; execuções e escritas são auditadas em
+`logs/devmode.log`. Falha ao gravar a auditoria bloqueia a ação e retorna erro visível.
 
 Relatórios de lag ficam em `relatorios/` e são publicados a cada 30 min.
 Diagnósticos e relatórios históricos estão em `docs/`.
@@ -165,6 +185,11 @@ inicia com estado seguro vazio; erros comuns de leitura continuam visíveis.
 - Nunca comite `config.env`, `rcon.env`, `sftp.env`, `discord_webhook.txt`,
   `devmode-backups/`, `logs/`, `data/cache/` nem `*.pid`.
 - O modo dev bloqueia leitura/escrita desses arquivos e qualquer caminho fora da raiz.
+- `health` e `incident` leem somente heartbeat e logs locais; não conectam a
+  Discord, RCON, SFTP nem serviços externos. Incidentes são recomendações, não ações.
+- O autopilot nunca executa ações no jogo/servidor: reinício local só acontece com
+  `--yes`, a allowlist `systemctl restart` e `NEXA_DEV_ALLOW_RESTART=1`. Tentativas
+  são limitadas e protegidas por backoff/circuit breaker persistente.
 - A busca web usa fila e número de workers limitados; consulta e quantidade de fontes,
   texto exibido e tamanho total da resposta também têm limites. Se a fila estiver cheia,
   a NEXA informa para tentar novamente; se uma busca exceder o prazo, envia um fallback
@@ -188,5 +213,5 @@ python -m unittest discover -s tests -v
 
 Cobrem: cache/falha de provedor, HTTP simulado (200/429/500/timeout), limpeza de HTML,
 fila web não bloqueante, limpeza de consulta no Modrinth, path traversal, bloqueio de
-segredos, backup de escrita, dry-run, allowlist de comandos e resiliência SFTP/estado
-com mocks locais.
+segredos, backup verificado, rollback, dry-run, allowlist/auditoria, health e
+circuit-breaker/backoff com mocks locais.

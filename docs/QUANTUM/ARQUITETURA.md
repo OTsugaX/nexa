@@ -54,7 +54,7 @@ do Discord.
 | `config.py` | Resolve caminhos e lê opções/credenciais de variáveis de ambiente ou arquivos `.env`; variáveis de ambiente têm precedência. Credenciais SFTP vêm do ambiente ou de `sftp.env`; XML do FileZilla não é lido. | `_aplicar_env()`, `sftp_credenciais()`, `RCON_*`, `SFTP_*`, `WEB_*` |
 | `rcon.py` / RCON em `watch_bot.py` | O fluxo de bot permite consultas RCON por allowlist e exige autorização explícita para publicar com `tellraw @a`; comandos desconhecidos são negados. Leituras têm timeout de 10 s por tentativa, uma repetição com espera curta e circuit breaker após três chamadas falhas. A CLI independente `rcon.py` não usa essa política. | `rcon.py`, `watch_bot.rcon()`, `nexa_core.ToolBoundary` |
 | Estado e arquivos locais | Estado de agente, cooldowns, conversas, alertas, cache, heartbeat, logs e relatórios ficam sob os diretórios configurados. O estado principal do daemon é salvo por arquivo temporário e `os.replace()`. | `config.py`, `chat_daemon.py` |
-| `devmode.py` | Ferramenta local para status, testes, leitura/escrita, comandos permitidos, deploy e autopilot. A escrita é dry-run sem `--yes`; reinício também requer `NEXA_DEV_ALLOW_RESTART=1`. | `DevMode`, `ALLOW_PREFIX`, `write()`, `run()`, `deploy()` |
+| `devmode.py` | Ferramenta local para status, health/incident read-only, testes, leitura/escrita com backup verificado, rollback, execução por allowlist/auditoria e autopilot limitado. Escritas são dry-run sem `--yes`; restart também requer `NEXA_DEV_ALLOW_RESTART=1`, tentativas limitadas, backoff e circuit breaker persistente. | `DevMode`, `COMMAND_ALLOWLIST`, `ALLOW_PREFIX`, `write()`, `rollback()`, `run()`, `autopilot()` |
 | Discord | Envia POSTs de relatório e aviso a um webhook opcional; quando ausente, fica desligado. Avisos específicos permitem `@everyone`. | `discord_url()`, `discord_enviar()` |
 | systemd e scripts | Iniciam o daemon e oferecem health check/autopilot opcional conforme a instalação documentada. | `systemd/`, `scripts/health.sh`, `README.md` |
 
@@ -158,16 +158,18 @@ controles já entregues.
 
 ### ADR-004 — confinar operações administrativas por padrão
 
-- **Status:** proposto.
+- **Status:** aceito.
 - **Decisão:** negar arquivos internos de controle e caminhos ocultos de forma
   explícita; validar todos os componentes e destinos após resolução; manter
   comandos e alvos em allowlist; exigir `--yes` e registro de auditoria para
-  toda operação que altera estado; separar leitura, escrita e operações de serviço.
+  toda operação que altera estado; backups são verificados antes da escrita e
+  rollback cria uma cópia de recuperação antes de restaurar; separar leitura,
+  escrita e operações de serviço.
 - **Motivo:** o confinamento atual resolve caminhos e bloqueia nomes sensíveis,
   mas um destino como `.git/config` pode passar pelo teste do nome final.
 - **Aceitação:** testes cobrem traversal, symlinks, `.git`, nomes sensíveis,
-  subdiretórios, comandos/argumentos fora da allowlist e tentativas de alteração
-  sem confirmação ou registro.
+  subdiretórios, comandos/argumentos fora da allowlist, auditoria, dry-run,
+  backup verificado e rollback sem confirmação.
 
 ### ADR-005 — tornar estado e telemetria limitados e recuperáveis
 
