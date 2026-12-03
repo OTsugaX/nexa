@@ -90,6 +90,7 @@ WEB_WORKERS = int(os.environ.get("NEXA_WEB_WORKERS", "2"))
 WEB_QUEUE_SIZE = int(os.environ.get("NEXA_WEB_QUEUE_SIZE", "8"))
 WEB_AUTO = os.environ.get("NEXA_WEB_AUTO", "0") == "1"
 SEARX_URL = os.environ.get("NEXA_SEARX_URL", "").rstrip("/")
+ALLOW_PRIVATE_SEARX = os.environ.get("NEXA_ALLOW_PRIVATE_SEARX", "0") == "1"
 BRAVE_KEY = os.environ.get("NEXA_BRAVE_KEY", "")
 MODRINTH_URL = os.environ.get("NEXA_MODRINTH_URL", "https://api.modrinth.com/v2")
 GITHUB_TOKEN = os.environ.get("NEXA_GITHUB_TOKEN", "")

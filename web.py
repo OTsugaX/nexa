@@ -17,11 +17,14 @@ credencial e registrada em log.
 from __future__ import annotations
 
 import html
+import http.client
+import ipaddress
 import json
 import logging
 import os
 import queue
 import re
+import socket
 import threading
 import time
 import urllib.error
@@ -42,6 +45,178 @@ _DEADLINE = threading.local()
 _ASYNC_LOCK = threading.Lock()
 _ASYNC_WORKER = None
 _LOG = logging.getLogger(__name__)
+_MAX_REDIRECTS = 5
+_METADATA_ADDRESSES = {
+    ipaddress.ip_address("100.100.100.200"),
+    ipaddress.ip_address("168.63.129.16"),
+    ipaddress.ip_address("169.254.169.254"),
+    ipaddress.ip_address("fd00:ec2::254"),
+}
+_METADATA_HOSTS = {
+    "metadata",
+    "metadata.google.internal",
+    "metadata.azure.internal",
+    "instance-data",
+}
+_HOST_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z", re.I)
+
+
+class SSRFError(ValueError):
+    """URL nao permitida pela politica de destinos da busca web."""
+
+
+def _resolve_destino(url: str, permitir_privado: bool = False) -> tuple[str, int, list[str]]:
+    try:
+        partes = urllib.parse.urlsplit(url)
+        esquema = partes.scheme.lower()
+        hostname = partes.hostname
+        porta = partes.port if partes.port is not None else (
+            443 if esquema == "https" else 80
+        )
+    except ValueError as erro:
+        raise SSRFError("URL web invalida") from erro
+    if (
+        esquema not in {"http", "https"}
+        or not hostname
+        or partes.username is not None
+        or partes.password is not None
+        or "%" in hostname
+        or any(c.isspace() for c in hostname)
+        or not 1 <= porta <= 65535
+    ):
+        raise SSRFError("destino web nao permitido")
+
+    hostname = hostname.rstrip(".")
+    try:
+        ip_literais = [ipaddress.ip_address(hostname)]
+    except ValueError:
+        try:
+            hostname_ascii = hostname.encode("idna").decode("ascii")
+            if (
+                len(hostname_ascii) > 253
+                or not all(_HOST_LABEL.fullmatch(label) for label in hostname_ascii.split("."))
+                or hostname_ascii.lower() in _METADATA_HOSTS
+            ):
+                raise SSRFError("nome de host web invalido")
+            respostas = socket.getaddrinfo(
+                hostname_ascii, porta, type=socket.SOCK_STREAM
+            )
+        except (UnicodeError, OSError) as erro:
+            raise SSRFError("nao foi possivel resolver o destino web") from erro
+        ips: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = []
+        for resposta in respostas:
+            try:
+                ips.append(ipaddress.ip_address(resposta[4][0].split("%", 1)[0]))
+            except (IndexError, ValueError):
+                raise SSRFError("resposta DNS invalida para destino web")
+    else:
+        ips = ip_literais
+
+    if not ips:
+        raise SSRFError("destino web sem enderecos")
+    if permitir_privado and any(ip.is_global for ip in ips) and any(
+        not ip.is_global for ip in ips
+    ):
+        raise SSRFError("resposta DNS mista para destino SearXNG privado")
+    for ip in ips:
+        if ip in _METADATA_ADDRESSES or ip.is_multicast or ip.is_unspecified or ip.is_reserved:
+            raise SSRFError("destino web reservado ou de metadados")
+        if not ip.is_global and not (
+            permitir_privado and (ip.is_private or ip.is_loopback or ip.is_link_local)
+        ):
+            raise SSRFError("destino web privado ou nao publico")
+
+    return esquema, porta, [str(ip) for ip in ips]
+
+
+class _SemRedirecionamento(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class _ConexaoHTTPFixada(http.client.HTTPConnection):
+    def __init__(self, host, *args, destino, **kwargs):
+        self._destino_fixado = destino
+        super().__init__(host, *args, **kwargs)
+
+    def connect(self):
+        self.sock = socket.create_connection(
+            (self._destino_fixado, self.port), self.timeout, self.source_address
+        )
+
+
+class _ConexaoHTTPSFixada(http.client.HTTPSConnection):
+    def __init__(self, host, *args, destino, **kwargs):
+        self._destino_fixado = destino
+        super().__init__(host, *args, **kwargs)
+
+    def connect(self):
+        sock = socket.create_connection(
+            (self._destino_fixado, self.port), self.timeout, self.source_address
+        )
+        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+
+
+class _HTTPFixado(urllib.request.HTTPHandler):
+    def __init__(self, destino):
+        super().__init__()
+        self._destino_fixado = destino
+
+    def http_open(self, req):
+        destino = self._destino_fixado
+        return self.do_open(
+            lambda host, **kwargs: _ConexaoHTTPFixada(
+                host, destino=destino, **kwargs
+            ),
+            req,
+        )
+
+
+class _HTTPSFixado(urllib.request.HTTPSHandler):
+    def __init__(self, destino):
+        super().__init__()
+        self._destino_fixado = destino
+
+    def https_open(self, req):
+        destino = self._destino_fixado
+        return self.do_open(
+            lambda host, **kwargs: _ConexaoHTTPSFixada(
+                host, destino=destino, **kwargs
+            ),
+            req,
+            context=self._context,
+            check_hostname=self._check_hostname,
+        )
+
+
+def _abrir_validado(req, timeout: float, destino: str):
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        _HTTPFixado(destino),
+        _HTTPSFixado(destino),
+        _SemRedirecionamento(),
+    )
+    return opener.open(req, timeout=timeout)
+
+
+def _origem(url: str) -> tuple[str, str, int]:
+    partes = urllib.parse.urlsplit(url)
+    esquema = partes.scheme.lower()
+    return esquema, (partes.hostname or "").lower(), partes.port or (
+        443 if esquema == "https" else 80
+    )
+
+
+def _url_inicial_searx(url: str) -> bool:
+    if not config.SEARX_URL:
+        return False
+    try:
+        base = urllib.parse.urlsplit(config.SEARX_URL)
+        destino = urllib.parse.urlsplit(url)
+        caminho = base.path.rstrip("/") + "/search"
+        return _origem(url) == _origem(config.SEARX_URL) and destino.path == caminho
+    except ValueError:
+        return False
 
 
 @dataclass
@@ -60,28 +235,82 @@ class Resultado:
 
 
 # ------------------------------------------------------------------ utilidades
-def _get(url: str, timeout: float | None = None, headers: dict | None = None) -> bytes:
+def _get(
+    url: str,
+    timeout: float | None = None,
+    headers: dict | None = None,
+    *,
+    permitir_privado_inicial: bool = False,
+) -> bytes:
     prazo = getattr(_DEADLINE, "at", None)
     if prazo is not None:
         restante = prazo - time.monotonic()
         if restante <= 0:
             raise TimeoutError("prazo total da busca web excedido")
         timeout = min(timeout or config.WEB_TIMEOUT, restante)
-    req = urllib.request.Request(url, headers={"User-Agent": UA, **(headers or {})})
-    try:
-        resposta = urllib.request.urlopen(req, timeout=timeout or config.WEB_TIMEOUT)
-    except urllib.error.HTTPError as erro:
-        erro.close()
-        raise
-    with resposta as r:
-        bruto = r.read(512_000)
+    timeout = timeout or config.WEB_TIMEOUT
+    cabecalhos = {"User-Agent": UA, **(headers or {})}
+    destino_url = url
+    bruto = None
+    for salto in range(_MAX_REDIRECTS + 1):
+        _, _, enderecos = _resolve_destino(
+            destino_url,
+            permitir_privado=(
+                permitir_privado_inicial
+                and config.ALLOW_PRIVATE_SEARX
+                and salto == 0
+                and _url_inicial_searx(destino_url)
+            ),
+        )
+        req = urllib.request.Request(destino_url, headers=cabecalhos)
+        try:
+            resposta = _abrir_validado(req, timeout, enderecos[0])
+        except urllib.error.HTTPError as erro:
+            local = erro.headers.get("Location") if erro.headers else None
+            if erro.code not in {301, 302, 303, 307, 308} or not local:
+                erro.close()
+                raise
+            erro.close()
+            if salto == _MAX_REDIRECTS:
+                raise SSRFError("limite de redirecionamentos web excedido")
+            novo_url = urllib.parse.urljoin(destino_url, local)
+            if _origem(novo_url) != _origem(destino_url):
+                cabecalhos = {
+                    chave: valor
+                    for chave, valor in cabecalhos.items()
+                    if chave.lower() not in {
+                        "authorization",
+                        "cookie",
+                        "proxy-authorization",
+                    }
+                }
+            destino_url = novo_url
+            continue
+        with resposta:
+            bruto = resposta.read(512_000)
+        break
+    if bruto is None:
+        raise SSRFError("nao foi possivel concluir a requisicao web")
     if prazo is not None and time.monotonic() >= prazo:
         raise TimeoutError("prazo total da busca web excedido")
     return bruto
 
 
-def _get_json(url: str, timeout: float | None = None, headers: dict | None = None):
-    return json.loads(_get(url, timeout=timeout, headers=headers).decode("utf-8", "replace"))
+def _get_json(
+    url: str,
+    timeout: float | None = None,
+    headers: dict | None = None,
+    *,
+    permitir_privado_inicial: bool = False,
+):
+    return json.loads(
+        _get(
+            url,
+            timeout=timeout,
+            headers=headers,
+            permitir_privado_inicial=permitir_privado_inicial,
+        ).decode("utf-8", "replace")
+    )
 
 
 def _limpar(texto: str) -> str:
@@ -241,7 +470,10 @@ def _searx(consulta: str, limite: int) -> list[Resultado]:
         return []
     _rate("searx")
     q = urllib.parse.quote_plus(consulta)
-    dados = _get_json(f"{config.SEARX_URL}/search?q={q}&format=json")
+    dados = _get_json(
+        f"{config.SEARX_URL}/search?q={q}&format=json",
+        permitir_privado_inicial=config.ALLOW_PRIVATE_SEARX,
+    )
     resultados = []
     for item in (dados or {}).get("results", [])[:limite]:
         resultados.append(

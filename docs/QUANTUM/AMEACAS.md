@@ -45,7 +45,7 @@ como existentes não significam que foram exercitados contra um adversário.
 | **SFTP e conteúdo remoto.** Um host falso, uma credencial roubada ou um `latest.log`/crash report malicioso pode fornecer dados falsos, expor chat ou provocar processamento caro. | Transporte Paramiko/SFTP, timeout de conexão de 15 s, leitura por offset e limite de até 2 MB por bloco; reconnect existe. A conexão SSH cifra o transporte, mas o código não configura explicitamente pinagem/verificação de chave do host e o reconnect usa espera fixa. | Verificar chave de host com política explícita, limitar bytes/linhas por ciclo e tamanho por mensagem, validar rotação/truncamento e testar respostas remotas malformadas. |
 | **RCON e comandos no servidor.** Roubo da senha ou alcance de rede ao endpoint permite comandos com autoridade no jogo; texto de comando mal construído pode ampliar impacto. | RCON exige senha; host/porta/senha são configuráveis. O fluxo `watch_bot.py` permite `list`, `polycore lag` e consultas `data get entity` validadas; `tellraw @a` requer autorização explícita com motivo e comandos desconhecidos são negados. Leituras têm timeout/retry e circuit breaker. O cliente continua usando TCP sem TLS; a CLI separada `rcon.py` não aplica essa política. | Restringir RCON a loopback/VPN/firewall, usar segredo único/rotacionável e privilégio mínimo se suportado pelo servidor; manter allowlist e validar cada parâmetro; nunca interpolar texto bruto do jogador. |
 | **Chat e parser.** Mensagem controlada pode provocar classificação enganosa, abuso do bot ou carga. | Reconhecimento por regex, cooldown por jogador, deduplicação no daemon e respostas formatadas por código; o texto do jogador não é enviado a um shell. O limite de tamanho e orçamento global de mensagens não estão demonstrados no baseline. | Definir limites de bytes/caracteres e taxa por jogador e global; tratar caracteres de controle e conteúdo de log de forma segura; testes com entrada gigante, malformada e flood. |
-| **Busca web / SSRF.** URL SearXNG configurada ou redirecionamento pode fazer o host alcançar localhost, redes privadas ou serviços de metadados; resposta hostil pode consumir tempo/memória ou induzir resposta incorreta. | `web.py` tem timeout configurável por chamada, cache, rate limit, limite de resultados e leitura máxima de 2,5 MB. O código usa `urllib` com redirecionamento automático e não valida destino/IP privado; o fallback sequencial pode acumular latência. | Permitir endpoint privado somente quando configurado explicitamente como SearXNG; validar a conexão inicial e bloquear redirecionamentos para destinos privados, loopback, link-local ou metadados. Aplicar limite total e concorrência; testar os casos com mocks. |
+| **Busca web / SSRF.** URL SearXNG configurada ou redirecionamento pode fazer o host alcançar localhost, redes privadas ou serviços de metadados; resposta hostil pode consumir tempo/memória ou induzir resposta incorreta. | `web.py` valida esquema, host e todos os endereços resolvidos, conecta ao IP validado e revalida cada redirecionamento. O endpoint inicial privado do SearXNG exige `NEXA_ALLOW_PRIVATE_SEARX=1`; o opt-in não permite redirects privados. Timeout, cache, rate limit, limite de resultados e limite de leitura permanecem aplicados. | Manter o opt-in restrito a uma instância privada explicitamente confiada; acompanhar testes offline para destinos proibidos, DNS misto e redirects maliciosos. O fallback sequencial ainda pode acumular latência. |
 | **Webhook Discord.** Vazamento da URL autoriza publicação; conteúdo/menções indevidas podem causar spam ou abuso de confiança. | O webhook é opcional, é lido de arquivo separado e a função define `allowed_mentions` vazio para mensagens comuns; `@everyone` só é habilitado nos anúncios explícitos do código. | Rotacionar o webhook se exposto, validar destino HTTPS, limitar quem lê o arquivo, restringir menções e conteúdo público e testar que exceções/logs nunca revelam a URL. |
 | **`devmode.py` e sistema de arquivos.** Traversal, symlink ou caminho interno pode ler/escrever código, configuração ou metadados Git; execução de comando pode reiniciar serviço ou alterar arquivos. | `_caminho()` resolve a raiz e rejeita caminhos fora dela, certos nomes/sufixos sensíveis são bloqueados, `subprocess.run()` usa `shell=False`, há allowlist e escrita sem `--yes` é dry-run; restart também exige flag e configuração. O bloqueio testa o nome final, permitindo que um caminho interno como `.git/config` passe. | Negar diretórios internos por componentes, tratar symlinks com política clara e exigir `--yes`, allowlist e auditoria para toda ação que altera estado; cobrir traversal e `.git` com testes negativos. |
 | **Estado, cache e logs.** Corrupção, crescimento ou exceções podem perder estado, saturar disco ou expor dados operacionais. | Parte do estado do daemon usa arquivo temporário e `os.replace()`; cache web também grava por temporário. A busca tolera alguns erros de cache, mas o estado legado do bot e os dados carregados não têm recuperação uniforme. | Versionar/esquematizar estado, preservar/quarentenar corrupção, aplicar limites de tamanho/idade, rotação e permissões, remover segredos de exceções e padronizar logging com testes de redação. |
@@ -60,8 +60,8 @@ como existentes não significam que foram exercitados contra um adversário.
   implementado usa TCP sem TLS. A exposição de rede do endpoint fica a cargo da
   implantação.
 - **Local ↔ web:** pesquisa dispara requisições HTTP externas e consome respostas
-  não confiáveis. Endpoint SearXNG é configurável e redirects não são
-  revalidados.
+  não confiáveis. Destinos são validados e fixados por IP; somente o primeiro
+  acesso ao SearXNG aceita endereço privado com opt-in explícito.
 - **Local ↔ Discord:** a URL do webhook é um segredo bearer; as requisições são
   apenas de saída e a autorização de menções varia conforme o tipo de anúncio.
 - **Processo ↔ operador/host:** o processo herda arquivos, credenciais e
@@ -70,9 +70,8 @@ como existentes não significam que foram exercitados contra um adversário.
 
 ## Prioridade de tratamento
 
-1. Fechar SSRF e redirecionamentos antes de habilitar endpoints SearXNG
-   controláveis por configuração, preservando a exceção explícita para o endpoint
-   privado SearXNG e bloqueando redirecionamentos para destinos privados.
+1. Manter a exceção SearXNG privada explicitamente configurada e impedir
+   redirecionamentos para destinos privados.
 2. Restringir RCON/SFTP à rede de confiança; configurar verificação de host SSH
    e proteger/rotacionar credenciais.
 3. Restringir caminhos do `devmode.py`, especialmente `.git`, symlinks e
@@ -89,12 +88,9 @@ como existentes não significam que foram exercitados contra um adversário.
 - **A identidade do servidor SFTP não é verificada explicitamente pelo código
   lido.** Criptografia de transporte sem autenticação confiável do host não
   elimina risco de servidor impostor.
-- **SSRF permanece possível no fetcher atual.** Timeout e limite de bytes não
-  restringem o destino da conexão nem redirecionamentos.
 - **Um endpoint SearXNG privado configurado explicitamente é uma exceção de
-  confiança intencional.** A NEXA poderá conectar-se ao endereço interno
-  escolhido pelo operador; a futura proteção deve impedir que respostas redirecionem
-  a conexão a outros destinos privados.
+  confiança intencional.** `NEXA_ALLOW_PRIVATE_SEARX=1` permite somente o destino
+  inicial configurado; redirects privados permanecem bloqueados.
 - **Pesquisa web é síncrona e soma esperas dos provedores.** Um serviço lento pode
   atrasar o loop do daemon apesar do timeout individual.
 - **O sandbox administrativo não é isolamento do processo.** Caminhos internos

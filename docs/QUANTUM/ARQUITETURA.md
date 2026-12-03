@@ -105,10 +105,10 @@ exceções devem ser tratados como entrada não confiável.
 3. **Servidor Minecraft/RCON:** conexão TCP autenticada por senha; o cliente
    implementa o protocolo diretamente. O código não adiciona TLS. Uma conta
    comprometida ou rede sem isolamento pode afetar o mundo e o serviço.
-4. **Provedores web:** HTTPS é usado para os provedores fixos; o endereço SearXNG
-   é configurável. Respostas, links e redirecionamentos permanecem dados
-   externos. O fetcher usa redirecionamentos de `urllib` sem validação do destino
-   final ou de IP privado.
+4. **Provedores web:** URLs e todos os endereços DNS são validados antes de cada
+   conexão, e a conexão usa um dos endereços já validados. Redirecionamentos são
+   seguidos manualmente e cada destino é revalidado. Um endpoint SearXNG privado
+   exige `NEXA_ALLOW_PRIVATE_SEARX=1`; essa exceção não se aplica a redirects.
 5. **Discord:** o webhook é uma credencial de saída. A NEXA publica conteúdo e
    não consome eventos nem autentica usuários do Discord.
 6. **Operador local:** CLI, arquivos de configuração, unidade systemd e comandos
@@ -143,17 +143,18 @@ controles já entregues.
 
 ### ADR-003 — negar destinos web não aprovados
 
-- **Status:** proposto.
+- **Status:** implementado.
 - **Decisão:** validar esquema, host, porta, DNS e endereços resolvidos em cada
-  conexão e redirecionamento. Permitir um endpoint SearXNG privado somente
-  quando o operador o configurar explicitamente; bloquear redirecionamentos para
-  destinos privados, loopback/link-local ou metadados.
+  conexão e redirecionamento. Pinagem do IP validado impede uma segunda resolução
+  divergente na conexão. Permitir um endpoint SearXNG privado somente quando o
+  operador configura `NEXA_ALLOW_PRIVATE_SEARX=1`; bloquear redirecionamentos
+  para destinos privados, loopback/link-local ou metadados.
 - **Motivo:** o endpoint configurável e redirecionamentos sem validação criam
   caminho para SSRF. A exceção SearXNG é restrita ao endpoint inicial confiado,
   não se estende aos destinos indicados por respostas.
-- **Aceitação:** testes cobrem IPv4/IPv6, DNS rebinding, IPs codificados e cada
-  redirecionamento, além do endpoint privado configurado explicitamente; ausência
-  de validação não pode degradar para permitir.
+- **Aceitação:** testes offline cobrem destinos privados, respostas DNS mistas,
+  redirecionamentos maliciosos e a exceção SearXNG; ausência de validação não
+  pode degradar para permitir.
 
 ### ADR-004 — confinar operações administrativas por padrão
 
