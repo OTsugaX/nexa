@@ -66,30 +66,64 @@ class TestReconnectBackoff(unittest.TestCase):
 class TestSftpLogReads(unittest.TestCase):
     def test_reads_are_bounded_and_partial_lines_are_reassembled(self):
         sftp = FakeSFTP(b"first\nsec")
-        lines, offset, pending = chat_daemon.read_log_chunk(sftp, 0, limit=7)
+        lines, offset, pending, discarding = chat_daemon.read_log_chunk(
+            sftp, 0, limit=7
+        )
         self.assertEqual(lines, ["first"])
-        self.assertEqual((offset, pending), (7, b"s"))
+        self.assertEqual((offset, pending, discarding), (7, b"s", False))
         self.assertLessEqual(sftp.files[-1].read_sizes[-1], 7)
 
         sftp.data += b"ond\nthird\n"
-        lines, offset, pending = chat_daemon.read_log_chunk(
+        lines, offset, pending, discarding = chat_daemon.read_log_chunk(
             sftp, offset, pending, limit=7
         )
         self.assertEqual(lines, ["second"])
         self.assertEqual(pending, b"t")
-        lines, offset, pending = chat_daemon.read_log_chunk(
+        self.assertFalse(discarding)
+        lines, offset, pending, discarding = chat_daemon.read_log_chunk(
             sftp, offset, pending, limit=7
         )
         self.assertEqual(lines, ["third"])
         self.assertEqual(offset, len(sftp.data))
+        self.assertFalse(discarding)
 
     def test_rotation_discards_old_partial_tail_and_restarts_at_zero(self):
         sftp = FakeSFTP(b"new log\n")
-        lines, offset, pending = chat_daemon.read_log_chunk(
+        lines, offset, pending, discarding = chat_daemon.read_log_chunk(
             sftp, 100, b"old partial", limit=8
         )
         self.assertEqual(lines, ["new log"])
-        self.assertEqual((offset, pending), (8, b""))
+        self.assertEqual((offset, pending, discarding), (8, b"", False))
+
+    def test_oversized_unterminated_line_is_discarded_until_next_valid_line(self):
+        sftp = FakeSFTP(b"x" * 50_000)
+        with patch.object(chat_daemon, "LOG_LINE_LIMIT", 32):
+            offset = 0
+            pending = b""
+            discarding = False
+            while offset < len(sftp.data):
+                lines, offset, pending, discarding = chat_daemon.read_log_chunk(
+                    sftp, offset, pending, discarding, limit=13
+                )
+                self.assertEqual(lines, [])
+                self.assertLessEqual(len(pending), 32)
+            self.assertEqual(pending, b"")
+            self.assertTrue(discarding)
+
+            sftp.data += b"\nnormal line\n"
+            lines, offset, pending, discarding = chat_daemon.read_log_chunk(
+                sftp, offset, pending, discarding, limit=13
+            )
+            while offset < len(sftp.data):
+                more, offset, pending, discarding = chat_daemon.read_log_chunk(
+                    sftp, offset, pending, discarding, limit=13
+                )
+                lines.extend(more)
+
+        self.assertEqual(lines, ["normal line"])
+        self.assertEqual(pending, b"")
+        self.assertFalse(discarding)
+        self.assertEqual(offset, len(sftp.data))
 
 
 class TestStateRecovery(unittest.TestCase):

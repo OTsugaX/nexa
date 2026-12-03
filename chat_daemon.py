@@ -40,6 +40,7 @@ BOAS_VINDAS_ATIVO = False
 POLL = 2.0
 COOLDOWN = 1.5
 LOG_READ_LIMIT = 256_000
+LOG_LINE_LIMIT = 64_000
 SFTP_RECONNECT_BASE = 1.0
 SFTP_RECONNECT_MAX = 60.0
 CHAT_RE = wb.CHAT_RE
@@ -167,23 +168,42 @@ class ReconnectBackoff:
         return max(0.0, min(ceiling, float(self._jitter(0.0, ceiling))))
 
 
-def read_log_chunk(sf, offset, pending=b"", limit=LOG_READ_LIMIT):
-    """Read one bounded SFTP chunk, returning complete lines and an offset-safe tail."""
+def read_log_chunk(
+    sf, offset, pending=b"", discarding_line=False, limit=LOG_READ_LIMIT
+):
+    """Read a bounded chunk, dropping oversized lines and retaining only short tails."""
     limit = min(LOG_READ_LIMIT, max(1, int(limit)))
     size = sf.stat(LOG).st_size
     if size < offset:
         offset = 0
         pending = b""
+        discarding_line = False
     if size == offset:
-        return [], offset, pending
+        return [], offset, pending, discarding_line
 
     with sf.open(LOG, "rb") as f:
         f.seek(offset)
         raw = f.read(min(size - offset, limit))
     offset += len(raw)
-    segments = (pending + raw).split(b"\n")
-    lines = [line.removesuffix(b"\r").decode("utf-8", "replace") for line in segments[:-1]]
-    return lines, offset, segments[-1]
+    lines = []
+    segments = raw.split(b"\n")
+    for index, segment in enumerate(segments):
+        complete = index < len(segments) - 1
+        if discarding_line:
+            if complete:
+                discarding_line = False
+            continue
+
+        line = pending + segment
+        pending = b""
+        if len(line) > LOG_LINE_LIMIT:
+            discarding_line = not complete
+        elif complete:
+            lines.append(line.removesuffix(b"\r").decode("utf-8", "replace"))
+        else:
+            pending = line
+
+    return lines, offset, pending, discarding_line
 
 
 def append_live(jogador, msg, stamp):
@@ -806,6 +826,7 @@ def main():
     sf = tr = None
     offset = None
     pending_line = b""
+    discarding_line = False
     reconnect_backoff = ReconnectBackoff()
     fila = []
     web_respostas = Queue(maxsize=40)
@@ -829,6 +850,7 @@ def main():
                     backfill(sf, size)
                     offset = size
                     pending_line = b""
+                    discarding_line = False
 
             # le o crash report mais recente a cada 10 min (so metadados)
             if time.time() - ultimo_crash_check[0] > 600:
@@ -846,7 +868,9 @@ def main():
                 except Exception as e:
                     log(f"crash report: falha ao listar ({e})")
 
-            linhas, offset, pending_line = read_log_chunk(sf, offset, pending_line)
+            linhas, offset, pending_line, discarding_line = read_log_chunk(
+                sf, offset, pending_line, discarding_line
+            )
             if linhas:
                 for linha in linhas:
                     # ---- entrada de jogador

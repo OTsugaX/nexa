@@ -143,12 +143,13 @@ python devmode.py autopilot     # diagnostica; só reinicia com --yes
 Relatórios de lag ficam em `relatorios/` e são publicados a cada 30 min.
 Diagnósticos e relatórios históricos estão em `docs/`.
 
-O daemon lê `logs/latest.log` em blocos de até 256 KB, mantém linhas parciais entre
-leituras e reinicia o offset quando detecta truncamento/rotação. Falhas SFTP mantêm o
-daemon vivo com backoff exponencial com jitter (até 60 s), reiniciado após conexão
-bem-sucedida. Se `data/agent_state.json` estiver com JSON inválido, o daemon registra
-o problema, move os bytes originais para um arquivo `.corrupt-*` e inicia com estado
-seguro vazio; erros comuns de leitura continuam visíveis.
+O daemon lê `logs/latest.log` em blocos de até 256 KB, mantém linhas parciais de até
+64 KB entre leituras e reinicia o offset quando detecta truncamento/rotação. Linhas
+maiores são descartadas até o próximo newline, sem perder as linhas seguintes. Falhas
+SFTP mantêm o daemon vivo com backoff exponencial com jitter (até 60 s), reiniciado
+após conexão bem-sucedida. Se `data/agent_state.json` estiver com JSON inválido, o
+daemon registra o problema, move os bytes originais para um arquivo `.corrupt-*` e
+inicia com estado seguro vazio; erros comuns de leitura continuam visíveis.
 
 ## Segurança
 
