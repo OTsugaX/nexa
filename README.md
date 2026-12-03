@@ -37,8 +37,8 @@ nexa/
 ├── assets/               # avatar do webhook
 ├── docs/                 # diagnósticos e relatórios
 ├── systemd/              # unidade de exemplo + timer opcional do autopilot
-├── scripts/health.sh     # checagem de heartbeat
-└── tests/                # testes offline do núcleo, web e devmode
+├── scripts/              # health check e avaliação golden offline
+└── tests/                # testes offline, soak e perguntas golden sinteticas
 ```
 
 ## Instalação rápida
@@ -230,3 +230,20 @@ O comando imprime um relatório JSON com duração real e virtual, mensagens ten
 aceitas/bloqueadas, falhas e reconexões simuladas, tentativas RCON (sem replay),
 fallback web, rotação/redação de logs e chamadas externas (sempre zero). Para um
 smoke local rápido, use `python tests/soak_harness.py --duration-seconds 180 --no-wait`.
+
+### Avaliação golden offline
+
+`tests/golden_questions.json` contém 59 perguntas sintéticas em português sobre
+itens do pack, lag/status, crash, web/atualidade e social/identidade/fallback.
+Rode `python scripts/evaluate_golden.py` para verificar o roteamento e o tópico/
+comportamento esperado, a cobertura do roteador, a classificação do fallback
+honesto e latências locais p50/p95. O JSON detalha cada caso; use
+`--output /tmp/nexa-golden-report.json` para também salvar o resultado.
+
+A avaliação substitui consultas de estado do jogador por dados sintéticos e usa
+um dispatcher web falso; a busca real fica bloqueada. Latência é apenas tempo
+local do processo para roteamento e resposta determinística, não latência do
+modelo, de produção ou de provedores web. Cobertura é a proporção de casos cujo
+roteador retorna uma intenção diferente de `unknown`; métricas funcionais não
+medem qualidade semântica de um modelo nem comportamento de integrações ao vivo.
+Não há nova variável de ambiente ou ativação de produção para o evaluator.

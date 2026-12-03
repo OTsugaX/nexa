@@ -52,3 +52,17 @@ comportamento no jogo continua o mesmo (chat, TPS, lag, relatórios, Discord).
 - `pack_kb.json` da 1.2 é compatível; não precisa reconstruir para subir a 2.0.
 - Para busca geral confiável, configure `NEXA_BRAVE_KEY` ou `NEXA_SEARX_URL`.
   Sem isso, a NEXA usa Modrinth/Wikipedia/GitHub e avisa quando não há provedor.
+
+## Fase 7 — avaliação e operação
+
+- Adicionado `tests/golden_questions.json`, com 59 perguntas sintéticas em
+  português, e `scripts/evaluate_golden.py` para avaliar rota, tópico/comportamento,
+  cobertura, fallback honesto e latência local p50/p95.
+- A busca da avaliação usa apenas um dispatcher falso. Estado do jogador também é
+  substituído por dados sintéticos; a chamada de rede web é bloqueada.
+- O relatório `docs/QUANTUM/RELATORIO.md` registra os resultados medidos desta
+  revisão, evidências anteriores, limites, ativação e rollback.
+- `docs/QUANTUM/RUNBOOK.md` descreve operação segura e diagnóstico. Nenhuma
+  configuração de produção nova foi introduzida por esta fase.
+- As medidas locais e determinísticas não representam qualidade de modelo,
+  latência de produção, disponibilidade de provedores ou tráfego real.
