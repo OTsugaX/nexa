@@ -8,6 +8,7 @@
 import base64
 import json
 import os
+import random
 import re
 import socket
 import struct
@@ -38,6 +39,9 @@ BOAS_VINDAS_ATIVO = False
 
 POLL = 2.0
 COOLDOWN = 1.5
+LOG_READ_LIMIT = 256_000
+SFTP_RECONNECT_BASE = 1.0
+SFTP_RECONNECT_MAX = 60.0
 CHAT_RE = wb.CHAT_RE
 IA_RE = wb.IA_RE
 
@@ -141,6 +145,47 @@ def connect():
     return paramiko.SFTPClient.from_transport(tr), tr
 
 
+class ReconnectBackoff:
+    """Bounded exponential reconnect delay with injectable full jitter."""
+
+    def __init__(self, base=SFTP_RECONNECT_BASE, maximum=SFTP_RECONNECT_MAX, jitter=None):
+        self.base = base
+        self.maximum = maximum
+        self._jitter = jitter or random.uniform
+        self.attempt = 0
+
+    def reset(self):
+        self.attempt = 0
+
+    def next_delay(self):
+        ceiling = self.base
+        for _ in range(self.attempt):
+            ceiling = min(self.maximum, ceiling * 2)
+            if ceiling >= self.maximum:
+                break
+        self.attempt += 1
+        return max(0.0, min(ceiling, float(self._jitter(0.0, ceiling))))
+
+
+def read_log_chunk(sf, offset, pending=b"", limit=LOG_READ_LIMIT):
+    """Read one bounded SFTP chunk, returning complete lines and an offset-safe tail."""
+    limit = min(LOG_READ_LIMIT, max(1, int(limit)))
+    size = sf.stat(LOG).st_size
+    if size < offset:
+        offset = 0
+        pending = b""
+    if size == offset:
+        return [], offset, pending
+
+    with sf.open(LOG, "rb") as f:
+        f.seek(offset)
+        raw = f.read(min(size - offset, limit))
+    offset += len(raw)
+    segments = (pending + raw).split(b"\n")
+    lines = [line.removesuffix(b"\r").decode("utf-8", "replace") for line in segments[:-1]]
+    return lines, offset, segments[-1]
+
+
 def append_live(jogador, msg, stamp):
     if os.path.exists(CHAT_LIVE) and os.path.getsize(CHAT_LIVE) > 2_000_000:
         os.replace(CHAT_LIVE, CHAT_LIVE + ".old")
@@ -151,10 +196,10 @@ def append_live(jogador, msg, stamp):
 
 def backfill(sf, size):
     """Grava as ultimas mensagens no chat_live (sem responder)."""
-    inicio = max(0, size - 300_000)
+    inicio = max(0, size - LOG_READ_LIMIT)
     with sf.open(LOG, "rb") as f:
         f.seek(inicio)
-        raw = f.read(size - inicio)
+        raw = f.read(min(size - inicio, LOG_READ_LIMIT))
     n = 0
     for linha in raw.decode("utf-8", "replace").splitlines():
         m = CHAT_RE.match(linha)
@@ -688,9 +733,21 @@ def preparar_aviso_crash(sf, nome, fila=None):
 def carregar_estado():
     try:
         with open(STATE_FILE, encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
+            dados = json.load(f)
+    except FileNotFoundError:
         return {}
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        dados = None
+
+    if not isinstance(dados, dict):
+        quarantine = f"{STATE_FILE}.corrupt-{time.time_ns()}"
+        os.replace(STATE_FILE, quarantine)
+        log(
+            "estado: JSON corrompido; arquivo preservado em "
+            + os.path.basename(quarantine)
+        )
+        return {}
+    return dados
 
 
 def salvar_estado(cooldowns, vistos, ctxs, ultima_saida):
@@ -748,6 +805,8 @@ def main():
 
     sf = tr = None
     offset = None
+    pending_line = b""
+    reconnect_backoff = ReconnectBackoff()
     fila = []
     web_respostas = Queue(maxsize=40)
     rajadas = {}
@@ -764,14 +823,12 @@ def main():
 
             if sf is None:
                 sf, tr = connect()
+                reconnect_backoff.reset()
                 size = sf.stat(LOG).st_size
                 if offset is None:
                     backfill(sf, size)
                     offset = size
-
-            size = sf.stat(LOG).st_size
-            if size < offset:  # log rotacionado
-                offset = 0
+                    pending_line = b""
 
             # le o crash report mais recente a cada 10 min (so metadados)
             if time.time() - ultimo_crash_check[0] > 600:
@@ -789,19 +846,8 @@ def main():
                 except Exception as e:
                     log(f"crash report: falha ao listar ({e})")
 
-            if size > offset:
-                with sf.open(LOG, "rb") as f:
-                    f.seek(offset)
-                    raw = f.read(size - offset)
-                texto = raw.decode("utf-8", "replace")
-                linhas = texto.splitlines()
-
-                consumido = len(raw)
-                if linhas and not texto.endswith("\n"):
-                    consumido -= len(linhas[-1].encode("utf-8"))
-                    linhas = linhas[:-1]
-                offset += consumido
-
+            linhas, offset, pending_line = read_log_chunk(sf, offset, pending_line)
+            if linhas:
                 for linha in linhas:
                     # ---- entrada de jogador
                     mj = JOIN_RE.search(linha)
@@ -927,7 +973,9 @@ def main():
             except Exception:
                 pass
             sf = tr = None
-            time.sleep(3)
+            espera = reconnect_backoff.next_delay()
+            log(f"reconexao SFTP em {espera:.1f}s")
+            time.sleep(espera)
 
         while True:
             try:

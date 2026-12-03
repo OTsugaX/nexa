@@ -135,6 +135,16 @@ class TestRconPolicy(unittest.TestCase):
             )
         raw.assert_called_once()
 
+    def test_chat_action_is_not_replayed_after_dispatch_failure(self):
+        command = 'tellraw @a ["hello"]'
+        with patch.object(wb, "_rcon_raw", side_effect=TimeoutError("sent, no reply")) as raw:
+            with self.assertRaises(TimeoutError):
+                wb.rcon(
+                    command,
+                    authorization=authorize_action("approved bot response"),
+                )
+        raw.assert_called_once_with(command, 10)
+
 
 if __name__ == "__main__":
     unittest.main()
