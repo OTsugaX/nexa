@@ -95,6 +95,15 @@ systemctl --user daemon-reload
 systemctl --user start nexa-chat.service
 ```
 
+Para validar uma revisão antes da ativação, execute a suíte offline e a avaliação
+golden (`python -m unittest discover -s tests -v` e
+`python scripts/evaluate_golden.py`). A avaliação não conecta a SFTP, RCON, web ou
+Discord e não substitui uma validação operacional controlada. Consulte
+[`QUANTUM/RUNBOOK.md`](QUANTUM/RUNBOOK.md) para ativação, monitoramento,
+troubleshooting e rollback detalhados. Preserve os arquivos de configuração e
+estado local ao trocar a versão; nunca mantenha dois daemons ativos ao mesmo
+tempo.
+
 ## Checklist pós-migração
 
 - [ ] `python devmode.py test` sem falhas.
