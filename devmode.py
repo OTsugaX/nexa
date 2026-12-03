@@ -36,6 +36,7 @@ import time
 from pathlib import Path
 
 import config
+import observability
 
 SENSIVEIS = {
     "discord_webhook.txt",
@@ -239,14 +240,15 @@ class DevMode:
     def status(self) -> dict:
         svc = self.run(["systemctl", "--user", "is-active", self.service]).strip()
         disco = shutil.disk_usage(self.root)
-        return {
-            "root": str(self.root),
+        return observability.redact({
+            "root": "[redacted]",
             "python": sys.version.split()[0],
             "servico": svc.splitlines()[-1] if svc else "?",
             "disco_livre_gb": round(disco.free / 1e9, 2),
             "arquivos": len(list(self.root.glob("*.py"))),
             "config": config.resumo(),
-        }
+            "observabilidade": observability.read_snapshot(config.OBSERVABILITY_FILE),
+        })
 
     def selfcheck(self) -> str:
         linhas = ["== status", json.dumps(self.status(), ensure_ascii=False, indent=2)]

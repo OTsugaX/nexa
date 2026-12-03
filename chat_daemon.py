@@ -19,6 +19,7 @@ import urllib.error
 import urllib.request
 
 import config
+from observability import JsonLogger, METRICS, redact_text
 import web
 import watch_bot as wb  # reaproveita respostas, posicao e rcon
 from nexa_core import PlayerContextStore, authorize_action
@@ -45,17 +46,13 @@ SFTP_RECONNECT_BASE = 1.0
 SFTP_RECONNECT_MAX = 60.0
 CHAT_RE = wb.CHAT_RE
 IA_RE = wb.IA_RE
+LOG_WRITER = JsonLogger(OUT_FILE)
 
 
-def log(msg):
-    stamp = time.strftime("%H:%M:%S")
-    try:
-        if os.path.exists(OUT_FILE) and os.path.getsize(OUT_FILE) > 2_000_000:
-            os.replace(OUT_FILE, OUT_FILE + ".old")
-    except OSError:
-        pass
-    with open(OUT_FILE, "a") as f:
-        f.write(f"[{stamp}] {msg}\n")
+def log(msg, *, player=None, latency_ms=None, result="info", **details):
+    return LOG_WRITER.write(
+        msg, player=player, latency_ms=latency_ms, result=result, **details
+    )
 
 
 # ---------------------------------------------------------------- discord (webhook)
@@ -210,7 +207,7 @@ def append_live(jogador, msg, stamp):
     if os.path.exists(CHAT_LIVE) and os.path.getsize(CHAT_LIVE) > 2_000_000:
         os.replace(CHAT_LIVE, CHAT_LIVE + ".old")
     with open(CHAT_LIVE, "a", encoding="utf-8") as f:
-        f.write(f"{stamp}\t{jogador}\t{msg}\n")
+        f.write(f"{redact_text(stamp)}\t{redact_text(jogador)}\t{redact_text(msg)}\n")
 
 
 
@@ -327,6 +324,7 @@ def monitor():
     tps = float(m.group(1)) if m else 20.0
     mm = re.search(r"([\d.]+) ms per tick", saida)
     ms = float(mm.group(1)) if mm else 0.0
+    METRICS.set_server_metrics(tps, ms)
     wb.LAST_TPS = tps
 
     tops = []
@@ -889,7 +887,7 @@ def main():
                                 mins = max(1, int((agora - saida) / 60))
                                 texto_bv = f"voltou depois de {mins} min. " + texto_bv
                             enfileirar(fila, nome, [texto_bv], agora)
-                            log(f"boas-vindas: {nome}")
+                            log("welcome queued", player=nome, result="success")
                         entregar_aviso_crash(fila, nome, agora)
                         continue
 
@@ -929,16 +927,21 @@ def main():
                     vistos[chave] = agora
 
                     with open(MENTION_LOG, "a", encoding="utf-8") as f:
-                        f.write(f"{stamp}\t{jogador}\t{msg}\n")
+                        f.write(
+                            f"{redact_text(stamp)}\t{redact_text(jogador)}\t"
+                            f"{redact_text(msg)}\n"
+                        )
 
                     if agora - cooldowns.get(jogador, 0) < COOLDOWN:
-                        log(f"cooldown {jogador}")
+                        METRICS.increment("blocks")
+                        log("cooldown", player=jogador, result="blocked")
                         continue
 
                     rajada = rajadas.setdefault(jogador, [])
                     rajada[:] = [x for x in rajada if agora - x < 60]
                     if len(rajada) >= 8:
-                        log(f"rate limit {jogador}")
+                        METRICS.increment("blocks")
+                        log("rate limit", player=jogador, result="blocked")
                         continue
                     rajada.append(agora)
 
@@ -949,7 +952,8 @@ def main():
                             try:
                                 web_respostas.put_nowait((jogador, resultados))
                             except Full:
-                                log(f"web: fila de respostas cheia para {jogador}")
+                                METRICS.increment("blocks")
+                                log("web response queue full", player=jogador, result="blocked")
 
                         return web.pesquisar_async(consulta, concluir, limite=limite)
 
@@ -958,7 +962,7 @@ def main():
                     )
 
                     if not partes:
-                        log(f"sem resposta para {jogador}: {msg[:50]}")
+                        log("no response", player=jogador, result="empty")
                         continue
 
                     if topico == "silencio":
@@ -981,14 +985,17 @@ def main():
                     cooldowns[jogador] = agora
                     enfileirar(fila, jogador, partes, agora)
                     with open(REPLY_LOG, "a", encoding="utf-8") as f:
-                        f.write(f"{stamp}\t{jogador}\t{' | '.join(partes)}\n")
-                    log(f"respondeu {jogador}: {msg[:50]} -> {topico}")
+                        f.write(
+                            f"{redact_text(stamp)}\t{redact_text(jogador)}\t"
+                            f"{redact_text(' | '.join(partes))}\n"
+                        )
+                    log("response queued", player=jogador, result="success", topic=topico)
 
             if len(vistos) > 1000:
                 vistos = dict(sorted(vistos.items(), key=lambda kv: kv[1])[-500:])
 
         except Exception as e:
-            log(f"reconectando ({type(e).__name__}: {e})")
+            log("SFTP connection lost", result="failure", error=type(e).__name__)
             try:
                 if sf:
                     sf.close()
@@ -998,7 +1005,12 @@ def main():
                 pass
             sf = tr = None
             espera = reconnect_backoff.next_delay()
-            log(f"reconexao SFTP em {espera:.1f}s")
+            METRICS.increment("reconnections")
+            log(
+                "SFTP reconnection scheduled",
+                latency_ms=espera * 1000,
+                result="retry",
+            )
             time.sleep(espera)
 
         while True:
@@ -1017,11 +1029,11 @@ def main():
                 with open(REPLY_LOG, "a", encoding="utf-8") as f:
                     f.write(
                         f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{jogador_web}\t"
-                        f"{' | '.join(partes_web)}\n"
+                        f"{redact_text(' | '.join(partes_web))}\n"
                     )
             except OSError as e:
                 log(f"web: falha ao registrar resposta ({type(e).__name__})")
-            log(f"web: resultado posterior enviado para {jogador_web}")
+            log("web result delivered", player=jogador_web, result="success")
 
         # ---- fila de respostas (permite resposta em 2 partes)
         agora = time.time()
@@ -1035,7 +1047,12 @@ def main():
                     )
                     ESTATISTICAS["respostas"] += 1
                 except Exception as e:
-                    log(f"erro RCON ao responder {item[1]}: {e}")
+                    log(
+                        "RCON reply failed",
+                        player=item[1],
+                        result="failure",
+                        error=type(e).__name__,
+                    )
                 fila.remove(item)
 
         if time.time() - ultimo_monitor[0] >= 90:

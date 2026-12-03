@@ -2,6 +2,7 @@ import io
 import socket
 import os
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -13,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import web
 import watch_bot as wb
+from observability import LocalMetrics
 
 
 class TestWeb(unittest.TestCase):
@@ -58,6 +60,37 @@ class TestWeb(unittest.TestCase):
              mock.patch.object(web, "_ddg", return_value=[]):
             web.pesquisar("qual a capital da Franca", usar_cache=True)
             gravar.assert_not_called()
+
+    def test_falha_de_provedor_e_contabilizada_sem_rede(self):
+        def falha(_consulta, _limite):
+            raise TimeoutError
+
+        falha.__name__ = "_modrinth"
+        with mock.patch.object(web.config, "WEB_MAX_PROVIDERS", 1), \
+             mock.patch.object(web, "_CACHE", None), \
+             mock.patch.object(web, "_modrinth", falha), \
+             mock.patch.object(web, "METRICS") as metrics:
+            web.pesquisar("mod JEI", usar_cache=False)
+
+        metrics.provider_call.assert_called_once()
+        self.assertEqual(metrics.provider_call.call_args.args[0], "_modrinth")
+        self.assertGreater(metrics.provider_call.call_args.args[1], 0)
+        self.assertTrue(metrics.provider_call.call_args.kwargs["failed"])
+
+    def test_ddg_challenge_contabilizado_como_falha_offline(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            metrics = LocalMetrics(Path(temp_dir) / "observability.json")
+            with mock.patch.object(web, "METRICS", metrics), \
+                 mock.patch.object(web, "_CACHE", None), \
+                 mock.patch.object(web, "_wikipedia", return_value=[]), \
+                 mock.patch.object(web, "_github", return_value=[]), \
+                 mock.patch.object(web, "_get", return_value=b"<html>captcha challenge</html>"), \
+                 mock.patch.dict(os.environ, {"NEXA_DDG": "1"}):
+                web.pesquisar("a generic query", usar_cache=False)
+
+            snapshot = metrics.snapshot()
+            self.assertEqual(snapshot["counters"]["provider_calls"]["ddg"], 1)
+            self.assertEqual(snapshot["counters"]["provider_failures"]["ddg"], 1)
 
     def test_http_200_json_simulado(self):
         response = io.BytesIO(b'{"hits":[{"title":"resultado"}]}')

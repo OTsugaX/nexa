@@ -118,6 +118,14 @@ class TestToolBoundary(unittest.TestCase):
 
 
 class TestRconPolicy(unittest.TestCase):
+    def test_blocked_rcon_command_updates_local_metrics(self):
+        with patch.object(wb, "METRICS") as metrics:
+            with self.assertRaises(PermissionError):
+                wb.rcon("kill @e[type=minecraft:item]")
+
+        metrics.increment.assert_called_once_with("blocks")
+        metrics.observe_latency.assert_called_once()
+
     def test_read_is_allowed_and_unknown_command_is_denied(self):
         with patch.object(wb, "_rcon_raw", return_value="online") as raw:
             wb.rcon("list")
