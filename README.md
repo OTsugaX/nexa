@@ -214,3 +214,19 @@ Cobrem: cache/falha de provedor, HTTP simulado (200/429/500/timeout), limpeza de
 fila web não bloqueante, limpeza de consulta no Modrinth, path traversal, bloqueio de
 segredos, backup verificado, rollback, dry-run, allowlist/auditoria, health e
 circuit-breaker/backoff com mocks locais.
+
+Os testes adversariais também cobrem desconexão/reconexão SFTP, UTF-8 inválido,
+entrada gigante, limite de 8 mensagens por jogador/minuto, captcha HTTP 403,
+injeção de metacaracteres e redação durante rotação de logs. O CI executa um smoke
+determinístico de três minutos virtuais do mesmo harness do soak, sem esperas reais ou integrações externas.
+Para executar o soak sintético completo de 30 minutos (sem acesso ao servidor,
+serviços web ou Discord), rode:
+
+```bash
+python tests/soak_harness.py --duration-seconds 1800
+```
+
+O comando imprime um relatório JSON com duração real e virtual, mensagens tentadas/
+aceitas/bloqueadas, falhas e reconexões simuladas, tentativas RCON (sem replay),
+fallback web, rotação/redação de logs e chamadas externas (sempre zero). Para um
+smoke local rápido, use `python tests/soak_harness.py --duration-seconds 180 --no-wait`.

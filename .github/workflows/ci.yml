@@ -20,3 +20,5 @@ jobs:
         run: python -m compileall -q .
       - name: Run offline tests
         run: python -m unittest discover -s tests -v
+      - name: Run deterministic offline soak smoke
+        run: python tests/soak_harness.py --duration-seconds 180 --no-wait

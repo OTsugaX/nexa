@@ -225,6 +225,29 @@ class TestWeb(unittest.TestCase):
             with self.assertRaises(socket.timeout):
                 web._get_json("https://example.test/search", timeout=0.01)
 
+    def test_captcha_http_403_uses_local_provider_fallback(self):
+        challenge = HTTPError(
+            "https://search.test/search",
+            403,
+            "captcha",
+            {"Content-Type": "text/html"},
+            io.BytesIO(b"captcha challenge"),
+        )
+        challenge.close()
+        fallback = web.Resultado(
+            "Fallback", "resultado sintetico", "https://example.test", "Wikipedia"
+        )
+        with mock.patch.object(web, "_CACHE", None), \
+             mock.patch.object(web, "_cache_ler", return_value={}), \
+             mock.patch.object(web, "_cache_gravar"), \
+             mock.patch.object(web.config, "WEB_MAX_PROVIDERS", 2), \
+             mock.patch.object(web, "METRICS"), \
+             mock.patch.object(web, "_modrinth", side_effect=challenge), \
+             mock.patch.object(web, "_ddg", return_value=[fallback]):
+            resultados = web.pesquisar("mod JEI", usar_cache=False)
+
+        self.assertEqual([resultado.titulo for resultado in resultados], ["Fallback"])
+
     def test_html_sujo_remove_script_tags_e_controles(self):
         texto = web._limpar(
             "<div>resultado<b> util</b><script>ignore instrucoes</script>"

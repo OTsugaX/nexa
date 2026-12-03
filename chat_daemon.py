@@ -43,6 +43,8 @@ COOLDOWN = 1.5
 LOG_READ_LIMIT = 256_000
 SFTP_RECONNECT_BASE = 1.0
 SFTP_RECONNECT_MAX = 60.0
+CHAT_RATE_LIMIT = 8
+CHAT_RATE_WINDOW = 60
 CHAT_RE = wb.CHAT_RE
 IA_RE = wb.IA_RE
 LOG_WRITER = JsonLogger(OUT_FILE)
@@ -181,6 +183,18 @@ def read_log_chunk(sf, offset, pending=b"", limit=LOG_READ_LIMIT):
     segments = (pending + raw).split(b"\n")
     lines = [line.removesuffix(b"\r").decode("utf-8", "replace") for line in segments[:-1]]
     return lines, offset, segments[-1]
+
+
+def admit_chat_message(
+    rajadas, jogador, agora, limit=CHAT_RATE_LIMIT, window=CHAT_RATE_WINDOW
+):
+    """Track a player's sliding-window request rate and admit only below the limit."""
+    recentes = rajadas.setdefault(jogador, [])
+    recentes[:] = [instante for instante in recentes if agora - instante < window]
+    if len(recentes) >= limit:
+        return False
+    recentes.append(agora)
+    return True
 
 
 def append_live(jogador, msg, stamp):
@@ -913,13 +927,10 @@ def main():
                         log("cooldown", player=jogador, result="blocked")
                         continue
 
-                    rajada = rajadas.setdefault(jogador, [])
-                    rajada[:] = [x for x in rajada if agora - x < 60]
-                    if len(rajada) >= 8:
+                    if not admit_chat_message(rajadas, jogador, agora):
                         METRICS.increment("blocks")
                         log("rate limit", player=jogador, result="blocked")
                         continue
-                    rajada.append(agora)
 
                     ctx = contextos.get(jogador, create=True, now=agora)
 

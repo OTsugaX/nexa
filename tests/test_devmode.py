@@ -139,6 +139,21 @@ class TestDevMode(unittest.TestCase):
         with self.assertRaises(devmode.DevError):
             self.dev.run([sys.executable, "-c", "print(1)"])
 
+    def test_shell_metacharacter_injected_argument_is_rejected(self):
+        argv = [
+            sys.executable,
+            "-m",
+            "unittest",
+            "discover",
+            "-s",
+            "tests;touch synthetic-marker",
+        ]
+        with patch.object(devmode.subprocess, "run") as process:
+            with self.assertRaisesRegex(devmode.DevError, "argumento suspeito"):
+                self.dev.run(argv, yes=True)
+        process.assert_not_called()
+        self.assertFalse((self.root / "synthetic-marker").exists())
+
     def test_compileall_ok(self):
         saida = self.dev.run([sys.executable, "-m", "compileall", "-q", "."])
         self.assertTrue(saida.startswith("DRY-RUN"))

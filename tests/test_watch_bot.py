@@ -25,6 +25,11 @@ class TestWatchBot(unittest.TestCase):
             "qual a capital da Franca?",
         )
 
+    def test_consulta_web_trunca_mensagem_gigante(self):
+        mensagem = "NEXA, pesquisa na web " + ("synthetic " * 20_000)
+        consulta = wb._consulta_web(mensagem)
+        self.assertEqual(len(consulta), 160)
+
     def test_verbete_conhecido(self):
         achado = wb.consultar_pack("unobtainium")
         self.assertIsInstance(achado, str)
