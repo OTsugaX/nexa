@@ -13,10 +13,12 @@ import socket
 import struct
 import sys
 import time
+from queue import Empty, Full, Queue
 import urllib.error
 import urllib.request
 
 import config
+import web
 import watch_bot as wb  # reaproveita respostas, posicao e rcon
 from nexa_core import PlayerContextStore, authorize_action
 
@@ -747,6 +749,7 @@ def main():
     sf = tr = None
     offset = None
     fila = []
+    web_respostas = Queue(maxsize=40)
     rajadas = {}
     ultimo_monitor = [time.time()]
     ultimo_relatorio = [time.time()]
@@ -870,7 +873,19 @@ def main():
                     rajada.append(agora)
 
                     ctx = contextos.get(jogador, create=True, now=agora)
-                    partes, topico = wb.pensar(jogador, msg, ctx)
+
+                    def agendar_web(consulta, limite, jogador=jogador):
+                        def concluir(resultados):
+                            try:
+                                web_respostas.put_nowait((jogador, resultados))
+                            except Full:
+                                log(f"web: fila de respostas cheia para {jogador}")
+
+                        return web.pesquisar_async(consulta, concluir, limite=limite)
+
+                    partes, topico = wb.pensar(
+                        jogador, msg, ctx, web_dispatch=agendar_web
+                    )
 
                     if not partes:
                         log(f"sem resposta para {jogador}: {msg[:50]}")
@@ -913,6 +928,28 @@ def main():
                 pass
             sf = tr = None
             time.sleep(3)
+
+        while True:
+            try:
+                jogador_web, resultados_web = web_respostas.get_nowait()
+            except Empty:
+                break
+            partes_web = web.formatar(resultados_web, limite=2)
+            if not partes_web:
+                partes_web = [
+                    "A busca web expirou ou falhou. Tenta novamente em instantes."
+                ]
+            agora = time.time()
+            enfileirar(fila, jogador_web, partes_web, agora)
+            try:
+                with open(REPLY_LOG, "a", encoding="utf-8") as f:
+                    f.write(
+                        f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{jogador_web}\t"
+                        f"{' | '.join(partes_web)}\n"
+                    )
+            except OSError as e:
+                log(f"web: falha ao registrar resposta ({type(e).__name__})")
+            log(f"web: resultado posterior enviado para {jogador_web}")
 
         # ---- fila de respostas (permite resposta em 2 partes)
         agora = time.time()

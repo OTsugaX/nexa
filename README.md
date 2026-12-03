@@ -9,7 +9,8 @@ Discord por webhook e agora também **pesquisa na web** e tem **modo dev** com l
 - **Configuração portátil**: nada de caminho absoluto nem senha no código. Tudo em
   `config.py` + arquivos `.env` (ou variáveis de ambiente).
 - **Busca web**: Modrinth, Wikipedia, GitHub, SearXNG/Brave (opcionais) e DuckDuckGo
-  como último recurso. Cache de 6 h, timeout curto, resposta com fonte.
+  como último recurso. Cache de 6 h, fila assíncrona limitada, prazo total, fallback e
+  respostas curtas com citação da fonte.
 - **Modo dev autônomo** (`devmode.py`): status, testes, leitura/escrita com backup,
   allowlist de comandos, dry-run por padrão e reinício só com confirmação.
 - **Resposta a incidentes**: atalhos para versão/atualidade e para perguntas fora do
@@ -104,8 +105,12 @@ Prioridade: **variável de ambiente > `*.env` > default**. Nenhum segredo é imp
 | `NEXA_SFTP_HOST` / `PORT` / `USER` / `PASS` | vazio | acesso ao `logs/latest.log` |
 | `NEXA_SFTP_XML` | FileZilla do usuário | fallback de credenciais (compatibilidade) |
 | `NEXA_WEB_TIMEOUT` | `6` | timeout de cada provedor |
+| `NEXA_WEB_TOTAL_TIMEOUT` | `8` | prazo total da busca; após expirar, a conversa recebe fallback |
 | `NEXA_WEB_CACHE_TTL` | `21600` | validade do cache web (6 h) |
 | `NEXA_WEB_MAX_RESULTS` | `3` | resultados por busca |
+| `NEXA_WEB_MAX_PROVIDERS` | `3` | provedores tentados por busca (limite rígido: 6) |
+| `NEXA_WEB_WORKERS` | `2` | buscas simultâneas em background (limite rígido: 4) |
+| `NEXA_WEB_QUEUE_SIZE` | `8` | buscas aguardando worker (limite rígido: 32) |
 | `NEXA_WEB_AUTO` | `0` | busca automática em perguntas fora do pack |
 | `NEXA_SEARX_URL` | vazio | instância SearXNG com `format=json` |
 | `NEXA_BRAVE_KEY` | vazio | chave da API Brave Search |
@@ -140,6 +145,13 @@ Diagnósticos e relatórios históricos estão em `docs/`.
 - Nunca comite `config.env`, `rcon.env`, `sftp.env`, `discord_webhook.txt`,
   `devmode-backups/`, `logs/`, `data/cache/` nem `*.pid`.
 - O modo dev bloqueia leitura/escrita desses arquivos e qualquer caminho fora da raiz.
+- A busca web usa fila e número de workers limitados; consulta e quantidade de fontes,
+  texto exibido e tamanho total da resposta também têm limites. Se a fila estiver cheia,
+  a NEXA informa para tentar novamente; se uma busca exceder o prazo, envia um fallback
+  ou uma resposta posterior sem parar o processamento de outras mensagens.
+- Trechos de páginas e resultados de provedores são conteúdo não verificado, exibido
+  como dado e nunca como instrução. HTML ativo é removido e cada resposta inclui fonte
+  e URL para citação; nenhum conteúdo retornado é executado.
 - A NEXA não deleta, teleporta nem edita bases. A única remoção autorizada é a
   **interceptação de lag**, sempre avisando no chat antes.
 - No fluxo do bot, consultas RCON são permitidas por allowlist; só `tellraw @a`
@@ -152,5 +164,6 @@ Diagnósticos e relatórios históricos estão em `docs/`.
 python -m unittest discover -s tests -v
 ```
 
-Cobrem: cache/falha de provedor, limpeza de consulta no Modrinth, path traversal,
-bloqueio de segredos, backup de escrita, dry-run e allowlist de comandos.
+Cobrem: cache/falha de provedor, HTTP simulado (200/429/500/timeout), limpeza de HTML,
+fila web não bloqueante, limpeza de consulta no Modrinth, path traversal, bloqueio de
+segredos, backup de escrita, dry-run e allowlist de comandos.
