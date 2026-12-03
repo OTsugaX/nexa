@@ -113,6 +113,7 @@ Prioridade: **variável de ambiente > `*.env` > default**. Nenhum segredo é imp
 | `NEXA_WEB_QUEUE_SIZE` | `8` | buscas aguardando worker (limite rígido: 32) |
 | `NEXA_WEB_AUTO` | `0` | busca automática em perguntas fora do pack |
 | `NEXA_SEARX_URL` | vazio | instância SearXNG com `format=json` |
+| `NEXA_ALLOW_PRIVATE_SEARX` | `0` | permite destino privado somente no primeiro acesso à instância SearXNG configurada; redirecionamentos privados continuam bloqueados |
 | `NEXA_BRAVE_KEY` | vazio | chave da API Brave Search |
 | `NEXA_MODS_LOCAL` | PrismLauncher | pasta dos mods para `build_kb.py` |
 | `NEXA_DEV_ROOT` | `NEXA_HOME` | raiz permitida no modo dev |
