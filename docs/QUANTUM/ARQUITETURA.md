@@ -51,7 +51,7 @@ do Discord.
 | `nexa_core.py` | Oferece roteamento ordenado com confiança, memória curta limitada por jogador e fronteira RCON com política de risco, timeout, retry seguro e circuit breaker. | `IntentRouter`, `PlayerContextStore`, `ToolBoundary` |
 | `data/pack_kb.json` | Índice local consultado para nomes de mods e itens; pode ser reconstruído por `build_kb.py`. | `config.KB_PATH`, `watch_bot._kb()`, `README.md` |
 | `web.py` | Pesquisa opcional em provedores HTTP, usando cache local, limite por provedor, timeout configurável, até três resultados por padrão e leitura limitada da resposta. O fluxo é síncrono e tenta provedores sequencialmente. | `_get()`, `_rate()`, `pesquisar()` |
-| `config.py` | Resolve caminhos e lê opções/credenciais de variáveis de ambiente ou arquivos `.env`; variáveis de ambiente têm precedência. Há compatibilidade para ler credenciais SFTP de XML do FileZilla. | `_aplicar_env()`, `sftp_credenciais()`, `RCON_*`, `SFTP_*`, `WEB_*` |
+| `config.py` | Resolve caminhos e lê opções/credenciais de variáveis de ambiente ou arquivos `.env`; variáveis de ambiente têm precedência. Credenciais SFTP vêm do ambiente ou de `sftp.env`; XML do FileZilla não é lido. | `_aplicar_env()`, `sftp_credenciais()`, `RCON_*`, `SFTP_*`, `WEB_*` |
 | `rcon.py` / RCON em `watch_bot.py` | O fluxo de bot permite consultas RCON por allowlist e exige autorização explícita para publicar com `tellraw @a`; comandos desconhecidos são negados. Leituras têm timeout de 10 s por tentativa, uma repetição com espera curta e circuit breaker após três chamadas falhas. A CLI independente `rcon.py` não usa essa política. | `rcon.py`, `watch_bot.rcon()`, `nexa_core.ToolBoundary` |
 | Estado e arquivos locais | Estado de agente, cooldowns, conversas, alertas, cache, heartbeat, logs e relatórios ficam sob os diretórios configurados. O estado principal do daemon é salvo por arquivo temporário e `os.replace()`. | `config.py`, `chat_daemon.py` |
 | `devmode.py` | Ferramenta local para status, testes, leitura/escrita, comandos permitidos, deploy e autopilot. A escrita é dry-run sem `--yes`; reinício também requer `NEXA_DEV_ALLOW_RESTART=1`. | `DevMode`, `ALLOW_PREFIX`, `write()`, `run()`, `deploy()` |
@@ -182,13 +182,13 @@ controles já entregues.
 
 ### ADR-006 — retirar o fallback de credenciais FileZilla
 
-- **Status:** proposto.
-- **Decisão:** remover a leitura de credenciais SFTP de XML do FileZilla; aceitar
-  credenciais por ambiente ou arquivo protegido, fora do controle de versão.
+- **Status:** aceito.
+- **Decisão:** credenciais SFTP são aceitas somente pelo ambiente ou por `sftp.env`,
+  arquivo protegido e fora do controle de versão. A leitura do XML do FileZilla foi removida.
 - **Motivo:** evitar dependência de um arquivo de perfil legado com senha
   codificada em Base64, sem proteção criptográfica equivalente a um secret store.
-- **Aceitação:** testes provam que a configuração falha claramente sem fonte
-  suportada e nunca lê nem registra o XML legado.
+- **Aceitação:** teste offline prova que a configuração falha claramente sem fonte
+  suportada e não tenta acessar arquivos como fallback.
 
 ## Referências de implementação
 

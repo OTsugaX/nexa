@@ -39,9 +39,10 @@ EOF
 chmod 600 rcon.env
 ```
 
-SFTP: se o FileZilla desta máquina ainda tem o site, não precisa fazer nada
-(`NEXA_SFTP_XML` usa esse fallback). Em outra máquina, crie `sftp.env` a partir de
-`sftp.env.example`.
+SFTP: as credenciais do FileZilla não são importadas automaticamente. Copie host,
+porta, usuário e senha do site para `sftp.env` (a partir de `sftp.env.example`) ou
+configure as variáveis `NEXA_SFTP_HOST`, `NEXA_SFTP_PORT`, `NEXA_SFTP_USER` e
+`NEXA_SFTP_PASS` no ambiente. Proteja o arquivo com `chmod 600 sftp.env`.
 
 Teste antes de trocar o serviço:
 

@@ -12,9 +12,7 @@ Nenhum segredo e impresso em log. Use ``config.resumo()`` para diagnostico.
 """
 from __future__ import annotations
 
-import base64
 import os
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 # ------------------------------------------------------------------ caminhos
@@ -76,9 +74,6 @@ SFTP_HOST = os.environ.get("NEXA_SFTP_HOST", "")
 SFTP_PORT = int(os.environ.get("NEXA_SFTP_PORT", "22"))
 SFTP_USER = os.environ.get("NEXA_SFTP_USER", "")
 SFTP_PASS = os.environ.get("NEXA_SFTP_PASS", "")
-SFTP_XML = os.environ.get(
-    "NEXA_SFTP_XML", str(Path.home() / ".config/filezilla/sitemanager.xml")
-)
 
 # ------------------------------------------------------------------ web
 WEB_TIMEOUT = float(os.environ.get("NEXA_WEB_TIMEOUT", "6"))
@@ -111,34 +106,19 @@ def rcon_ok() -> bool:
 
 
 def sftp_ok() -> bool:
-    if SFTP_HOST and SFTP_USER:
-        return True
-    return bool(SFTP_XML and Path(SFTP_XML).exists())
+    return bool(SFTP_HOST and SFTP_USER)
 
 
 def sftp_credenciais() -> tuple[str, int, str, str]:
     """Retorna (host, porta, usuario, senha).
 
-    Prioridade: env > sftp.env > FileZilla sitemanager.xml (compatibilidade).
+    Os valores vêm do ambiente ou de sftp.env.
     """
     if SFTP_HOST and SFTP_USER:
         return SFTP_HOST, SFTP_PORT, SFTP_USER, SFTP_PASS
 
-    xml = Path(SFTP_XML)
-    if xml.exists():
-        try:
-            srv = ET.parse(xml).find(".//Server")
-            if srv is not None:
-                return (
-                    srv.findtext("Host") or "",
-                    int(srv.findtext("Port") or 22),
-                    srv.findtext("User") or "",
-                    base64.b64decode(srv.findtext("Pass") or "").decode(),
-                )
-        except Exception:
-            pass
     raise RuntimeError(
-        "SFTP nao configurado: defina NEXA_SFTP_HOST/USER/PASS ou aponte NEXA_SFTP_XML"
+        "SFTP nao configurado: defina NEXA_SFTP_HOST/USER/PASS no ambiente ou em sftp.env"
     )
 
 
