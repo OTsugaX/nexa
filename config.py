@@ -82,8 +82,12 @@ SFTP_XML = os.environ.get(
 
 # ------------------------------------------------------------------ web
 WEB_TIMEOUT = float(os.environ.get("NEXA_WEB_TIMEOUT", "6"))
+WEB_TOTAL_TIMEOUT = float(os.environ.get("NEXA_WEB_TOTAL_TIMEOUT", "8"))
 WEB_CACHE_TTL = int(os.environ.get("NEXA_WEB_CACHE_TTL", "21600"))  # 6 h
 WEB_MAX_RESULTS = int(os.environ.get("NEXA_WEB_MAX_RESULTS", "3"))
+WEB_MAX_PROVIDERS = int(os.environ.get("NEXA_WEB_MAX_PROVIDERS", "3"))
+WEB_WORKERS = int(os.environ.get("NEXA_WEB_WORKERS", "2"))
+WEB_QUEUE_SIZE = int(os.environ.get("NEXA_WEB_QUEUE_SIZE", "8"))
 WEB_AUTO = os.environ.get("NEXA_WEB_AUTO", "0") == "1"
 SEARX_URL = os.environ.get("NEXA_SEARX_URL", "").rstrip("/")
 BRAVE_KEY = os.environ.get("NEXA_BRAVE_KEY", "")

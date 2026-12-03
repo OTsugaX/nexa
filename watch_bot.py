@@ -951,10 +951,14 @@ def _consulta_web(msg: str) -> str:
     return consulta.strip()[:160]
 
 
-def _web_partes(msg: str, limite: int = 2) -> list[str]:
+def _web_partes(msg: str, limite: int = 2, web_dispatch=None) -> list[str]:
     consulta = _consulta_web(msg)
     if len(consulta) < 3:
         return []
+    if web_dispatch is not None:
+        if web_dispatch(consulta, max(limite, 3)):
+            return ["Busca web iniciada; envio os resultados em seguida."]
+        return ["A busca web esta ocupada. Tenta novamente em instantes."]
     try:
         resultados = web.pesquisar(consulta, limite=max(limite, 3))
     except Exception:
@@ -962,7 +966,7 @@ def _web_partes(msg: str, limite: int = 2) -> list[str]:
     return web.formatar(resultados, limite=limite)
 
 
-def pensar(player, msg, ctx=None):
+def pensar(player, msg, ctx=None, web_dispatch=None):
     """Retorna (lista_de_partes, topico)."""
     if not _nome_valido(player):
         return [], None
@@ -1275,7 +1279,7 @@ def pensar(player, msg, ctx=None):
         m,
     )
     if pedido_web or pergunta_atual:
-        partes = _web_partes(msg, limite=2)
+        partes = _web_partes(msg, limite=2, web_dispatch=web_dispatch)
         if partes:
             return (partes, "web")
         if pedido_web:
@@ -1294,7 +1298,7 @@ def pensar(player, msg, ctx=None):
         r"cotacao|cotação|historia|história)\b",
         m,
     ):
-        partes = _web_partes(msg, limite=2)
+        partes = _web_partes(msg, limite=2, web_dispatch=web_dispatch)
         if partes:
             return (partes, "web")
 
@@ -1311,7 +1315,7 @@ def pensar(player, msg, ctx=None):
     if "?" in msg or re.match(r"^\s*(qual|onde|quanto|como|quando|por ?que|oq|o que|q)\b", m):
         termo = _limpar_consulta(msg) or msg.strip()
         if config.WEB_AUTO:
-            partes = _web_partes(msg, limite=2)
+            partes = _web_partes(msg, limite=2, web_dispatch=web_dispatch)
             if partes:
                 return (partes, "web")
         mods = _mods_citados(msg)
