@@ -17,7 +17,7 @@ Uso:
     python devmode.py autopilot --yes    # reinicia so se o teste passar e o servico cair
 
 Regras:
-- leitura/escrita bloqueada em segredos (webhook, env, chaves)
+- leitura/escrita bloqueada em caminhos internos e segredos (exceto ``.gitignore``)
 - escrita sempre faz backup em ``devmode-backups/``
 - comandos com ``shell=False`` e timeout
 - cada acao vira uma linha JSON em ``logs/devmode.log``
@@ -78,10 +78,26 @@ class DevMode:
     def _caminho(self, nome: str) -> Path:
         p = (self.root / nome).resolve()
         try:
-            p.relative_to(self.root)
+            relativo = p.relative_to(self.root)
         except ValueError:
             raise DevError(f"fora da raiz: {nome}") from None
-        if p.name in SENSIVEIS or p.name.startswith(".") and p.name not in (".gitignore",):
+
+        entrada = Path(nome)
+        if entrada.is_absolute():
+            try:
+                componentes_entrada = entrada.relative_to(self.root).parts
+            except ValueError:
+                componentes_entrada = ()
+        else:
+            componentes_entrada = entrada.parts
+        componentes = componentes_entrada + relativo.parts
+        if any(parte.startswith(".") and parte != ".gitignore"
+               for parte in componentes if parte not in (".", "..")):
+            raise DevError(f"arquivo sensivel/bloqueado: {nome}")
+        if (relativo.parts[:1] in ((".git",), ("devmode-backups",), ("logs",))
+                or relativo.parts[:2] == ("data", "cache")):
+            raise DevError(f"diretorio bloqueado: {nome}")
+        if p.name in SENSIVEIS:
             raise DevError(f"arquivo sensivel/bloqueado: {nome}")
         if p.name.endswith(SENSIVEIS_SUFIXO):
             raise DevError(f"arquivo sensivel/bloqueado: {nome}")

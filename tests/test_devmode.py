@@ -20,10 +20,32 @@ class TestDevMode(unittest.TestCase):
 
     def test_read_dentro_da_raiz(self):
         self.assertIn("print('oi')", self.dev.read("watch_bot.py"))
+        self.assertIn("print('oi')", self.dev.read(str(self.root / "watch_bot.py")))
 
     def test_path_traversal_bloqueado(self):
         with self.assertRaises(devmode.DevError):
+            self.dev._caminho("../fora")
+        with self.assertRaises(devmode.DevError):
             self.dev.read("../etc/passwd")
+
+    def test_componentes_internos_bloqueados(self):
+        for nome in (".git/config", ".git/hooks/pre-commit", ".privado/config"):
+            with self.subTest(nome=nome), self.assertRaises(devmode.DevError):
+                self.dev._caminho(nome)
+
+    def test_diretorios_internos_bloqueados(self):
+        for nome in ("devmode-backups/arquivo", "logs/devmode.log", "data/cache/arquivo"):
+            with self.subTest(nome=nome), self.assertRaises(devmode.DevError):
+                self.dev._caminho(nome)
+
+    def test_gitignore_permitido(self):
+        self.assertEqual(self.dev._caminho(".gitignore"), self.root / ".gitignore")
+
+    def test_symlink_fora_da_raiz_bloqueado(self):
+        link = self.root / "fora"
+        link.symlink_to("/etc/passwd")
+        with self.assertRaises(devmode.DevError):
+            self.dev._caminho("fora")
 
     def test_segredo_bloqueado(self):
         (self.root / "discord_webhook.txt").write_text("https://x", encoding="utf-8")
