@@ -97,6 +97,38 @@ DEV_ALLOW_RESTART = os.environ.get("NEXA_DEV_ALLOW_RESTART", "0") == "1"
 DEV_SERVICE = os.environ.get("NEXA_DEV_SERVICE", "nexa-chat.service")
 
 
+def _bounded_int(name: str, default: int, minimum: int, maximum: int) -> int:
+    raw = os.environ.get(name, str(default))
+    try:
+        value = int(raw)
+    except ValueError as error:
+        raise ValueError(f"{name} must be an integer") from error
+    if not minimum <= value <= maximum:
+        raise ValueError(f"{name} must be between {minimum} and {maximum}")
+    return value
+
+
+DEV_AUTOPILOT_MAX_ATTEMPTS = _bounded_int(
+    "NEXA_DEV_AUTOPILOT_MAX_ATTEMPTS", 3, 1, 10
+)
+DEV_AUTOPILOT_BACKOFF_BASE = _bounded_int(
+    "NEXA_DEV_AUTOPILOT_BACKOFF_BASE", 60, 1, 3600
+)
+DEV_AUTOPILOT_BACKOFF_MAX = _bounded_int(
+    "NEXA_DEV_AUTOPILOT_BACKOFF_MAX", 600, 1, 3600
+)
+DEV_AUTOPILOT_COOLDOWN = _bounded_int(
+    "NEXA_DEV_AUTOPILOT_COOLDOWN", 1800, 60, 86_400
+)
+DEV_HEARTBEAT_LIMIT = _bounded_int("NEXA_HEARTBEAT_LIMITE", 180, 1, 86_400)
+
+if DEV_AUTOPILOT_BACKOFF_MAX < DEV_AUTOPILOT_BACKOFF_BASE:
+    raise ValueError(
+        "NEXA_DEV_AUTOPILOT_BACKOFF_MAX must be >= "
+        "NEXA_DEV_AUTOPILOT_BACKOFF_BASE"
+    )
+
+
 def garantir_dirs() -> None:
     for pasta in (DATA_DIR, CACHE_DIR, LOG_DIR, REL_DIR):
         pasta.mkdir(parents=True, exist_ok=True)
