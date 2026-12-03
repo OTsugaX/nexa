@@ -18,6 +18,7 @@ import urllib.request
 
 import config
 import watch_bot as wb  # reaproveita respostas, posicao e rcon
+from nexa_core import PlayerContextStore, authorize_action
 
 LOG = "logs/latest.log"
 CHAT_LIVE = config.CHAT_LIVE
@@ -284,7 +285,8 @@ def monitor():
         try:
             wb.rcon(
                 'tellraw @a ["",{"text":"[' + wb.BOT_NAME + '] ","color":"red","bold":true},'
-                '{"text":' + json.dumps(texto) + ',"color":"gray"}]'
+                '{"text":' + json.dumps(texto) + ',"color":"gray"}]',
+                authorization=authorize_action("alerta proativo de lag"),
             )
             ULTIMA_QUEDA[0] = agora
             ultimo_alerta[0] = agora
@@ -316,11 +318,16 @@ def monitor():
         texto = (f"{titulo} em {dim} {x} {y} {z} ({ms_t} ms/tick). {dica}.")
         try:
             if alvo:
-                wb.responder(alvo, texto)
+                wb.responder(
+                    alvo,
+                    texto,
+                    authorization=authorize_action("aviso proativo de lag"),
+                )
             else:
                 wb.rcon(
                     'tellraw @a ["",{"text":"[' + wb.BOT_NAME + '] ","color":"aqua","bold":true},'
-                    '{"text":' + json.dumps(texto) + ',"color":"gray"}]'
+                    '{"text":' + json.dumps(texto) + ',"color":"gray"}]',
+                    authorization=authorize_action("aviso proativo de lag"),
                 )
             alertados[chave] = agora
             ultimo_alerta[0] = agora
@@ -410,7 +417,11 @@ def observar(dry_run=False):
         log(f"[dry] observador: {nome} -> {texto[:70]}")
         return [("dry", nome, texto)]
     try:
-        wb.responder(nome, texto)
+        wb.responder(
+            nome,
+            texto,
+            authorization=authorize_action("aviso proativo ao jogador"),
+        )
         observado[chave] = agora
         ultimo_alerta[0] = agora
         ESTATISTICAS["alertas"] += 1
@@ -465,7 +476,8 @@ def _rotulo_top(nome, dim, x, y, z, curto=False):
 def tellraw_publico(texto, cor="gray", espelhar=True):
     wb.rcon(
         'tellraw @a ["",{"text":"[' + wb.BOT_NAME + '] ","color":"aqua","bold":true},'
-        '{"text":' + json.dumps(texto) + ',"color":"' + cor + '"}]'
+        '{"text":' + json.dumps(texto) + ',"color":"' + cor + '"}]',
+        authorization=authorize_action("publicacao do daemon"),
     )
     if espelhar:
         discord_enviar(texto)
@@ -722,7 +734,8 @@ def main():
     observado.update({(a, b): c for a, b, c in st.get("observado", [])})
     alertados.clear()
     alertados.update({(a, b, c): d for a, b, c, d in st.get("alertados", [])})
-    ctxs = st.get("ctx", {})
+    contextos = PlayerContextStore(st.get("ctx", {}))
+    ctxs = contextos.contexts
     ultima_saida = st.get("ultima_saida", {})
     ESTATISTICAS.update(st.get("stats", {}))
     ESTATISTICAS.setdefault("desde", time.time())
@@ -824,7 +837,7 @@ def main():
                         continue
 
                     agora = time.time()
-                    ctx_antigo = ctxs.get(jogador) or {}
+                    ctx_antigo = contextos.get(jogador, now=agora) or {}
                     tem_contexto = bool(
                         ctx_antigo.get("last_topic")
                         and agora - ctx_antigo.get("last_ts", 0) < 300
@@ -856,10 +869,7 @@ def main():
                         continue
                     rajada.append(agora)
 
-                    ctx = ctxs.setdefault(
-                        jogador,
-                        {"last_topic": None, "last_ts": 0, "asked": {}, "last_msgs": []},
-                    )
+                    ctx = contextos.get(jogador, create=True, now=agora)
                     partes, topico = wb.pensar(jogador, msg, ctx)
 
                     if not partes:
@@ -878,13 +888,10 @@ def main():
                             prefixo = "voltando no assunto: "
                         elif n >= 2:
                             prefixo = "de novo nisso? kkkk "
-                        ctx["asked"][topico] = n + 1
-                        ctx["last_topic"] = topico
-                        ctx["last_ts"] = agora
                         if prefixo and partes:
                             partes[0] = prefixo + partes[0]
 
-                    ctx["last_msgs"] = (ctx.setdefault("last_msgs", []) + [msg])[-6:]
+                    contextos.remember(jogador, msg, topico, agora)
 
                     cooldowns[jogador] = agora
                     enfileirar(fila, jogador, partes, agora)
@@ -912,7 +919,11 @@ def main():
         for item in list(fila):
             if agora >= item[0]:
                 try:
-                    wb.responder(item[1], item[2])
+                    wb.responder(
+                        item[1],
+                        item[2],
+                        authorization=authorize_action("mensagem agendada pelo daemon"),
+                    )
                     ESTATISTICAS["respostas"] += 1
                 except Exception as e:
                     log(f"erro RCON ao responder {item[1]}: {e}")

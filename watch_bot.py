@@ -8,7 +8,6 @@
 """
 import json
 import os
-import random
 import re
 import socket
 import struct
@@ -18,6 +17,7 @@ import unicodedata
 
 import config
 import web
+from nexa_core import IntentRouter, ToolBoundary, authorize_action
 
 STATE = config.STATE
 REPLY_LOG = config.REPLY_LOG
@@ -34,6 +34,8 @@ VERSAO = "2.0"
 LAST_STATUS = {"tps": 15.0, "ms": 66.0, "top": None, "ts": 0.0}
 LAST_CRASH = None  # {"nome": ..., "mtime": ...}
 KB_PATH = config.KB_PATH
+TOOL_BOUNDARY = ToolBoundary()
+INTENT_ROUTER = IntentRouter()
 
 TERMOS_PACK = {
     "unobtainium": (
@@ -314,11 +316,12 @@ def read_new_lines(sf, state):
 
 
 # ---------------------------------------------------------------------- RCON
-def rcon(command):
+def _rcon_raw(command, timeout):
     if not RCON_PASS:
         raise RuntimeError("RCON_PASS nao configurado (NEXA_RCON_PASS ou rcon.env)")
-    s = socket.create_connection((RCON_HOST, RCON_PORT), timeout=10)
+    s = socket.create_connection((RCON_HOST, RCON_PORT), timeout=timeout)
     try:
+        s.settimeout(timeout)
         payload = RCON_PASS.encode() + b"\x00\x00"
         body = struct.pack("<ii", 1, 3) + payload
         s.sendall(struct.pack("<i", len(body)) + body)
@@ -328,6 +331,28 @@ def rcon(command):
         return _read(s)
     finally:
         s.close()
+
+
+def rcon(command, *, authorization=None):
+    """Run an allowlisted read command or an explicitly authorized chat action."""
+    command = (command or "").strip()
+    if command in {"list", "polycore lag"} or re.fullmatch(
+        r"data get entity [A-Za-z0-9_]{1,16} "
+        r"(?:Pos|Dimension|SelectedItemSlot|Inventory\[\{Slot:-?\d+b\}\])",
+        command,
+    ):
+        risk = "read"
+    elif command.startswith("tellraw @a "):
+        risk = "action"
+    else:
+        raise PermissionError("RCON command is not in the NEXA tool allowlist")
+    return TOOL_BOUNDARY.run(
+        "rcon",
+        lambda timeout: _rcon_raw(command, timeout),
+        risk=risk,
+        authorization=authorization,
+        timeout=10,
+    )
 
 
 def _read(s):
@@ -400,6 +425,11 @@ def list_online():
 def _norm(texto):
     texto = unicodedata.normalize("NFKD", texto.lower())
     return "".join(c for c in texto if not unicodedata.combining(c))
+
+
+def route_intent(msg, ctx=None):
+    """Return the deterministic intent and confidence selected for a message."""
+    return INTENT_ROUTER.route(msg, ctx)
 
 
 def _apelido(item):
@@ -937,6 +967,11 @@ def pensar(player, msg, ctx=None):
     if not _nome_valido(player):
         return [], None
 
+    decisao = route_intent(msg, ctx)
+    if ctx is not None:
+        ctx["last_intent"] = decisao.name
+        ctx["last_confidence"] = decisao.confidence
+
     m = _norm(msg)
     t = msg.strip()
 
@@ -1219,6 +1254,18 @@ def pensar(player, msg, ctx=None):
             "crash de 29/11. kkkk"
         ], "ativar")
 
+    if (
+        ctx
+        and ctx.get("last_topic")
+        and time.time() - ctx.get("last_ts", 0) < 900
+        and decisao.name == "follow_up"
+        and decisao.confidence >= 0.7
+    ):
+        topico = ctx["last_topic"]
+        extra = EXTRA.get(topico)
+        if extra:
+            return ([extra], topico)
+
     # ---------------------------------------------------------- web (v2.0)
     # Pedido explicito e pergunta de versao/atualidade vencem o fuzzy do pack.
     pedido_web = re.search(r"\b(pesquis\w*|busc\w*|procur\w*|web|internet|google)\b", m)
@@ -1261,13 +1308,6 @@ def pensar(player, msg, ctx=None):
         ], "ajuda")
 
     # ---------------------------------------------------------- follow-up / fallback
-    if ctx and ctx.get("last_topic") and time.time() - ctx.get("last_ts", 0) < 900:
-        if FOLLOW_RE.match(m) or len(t) <= 24:
-            topico = ctx["last_topic"]
-            extra = EXTRA.get(topico)
-            if extra:
-                return ([extra], topico)
-
     if "?" in msg or re.match(r"^\s*(qual|onde|quanto|como|quando|por ?que|oq|o que|q)\b", m):
         termo = _limpar_consulta(msg) or msg.strip()
         if config.WEB_AUTO:
@@ -1299,7 +1339,7 @@ def pensar(player, msg, ctx=None):
         "do JEI (ou o id mod:item) que eu consulto na hora. Eu tenho 39 mil itens indexados.",
         "Isso ai passou. Qual mod e o item? Com o nome do mod eu acho o resto na base.",
     ]
-    return ([random.choice(fallback)], None)
+    return ([fallback[0]], None)
 
 
 def escolher_resposta(msg):
@@ -1308,7 +1348,7 @@ def escolher_resposta(msg):
     return (" ".join(partes), topico)
 
 
-def responder(player, texto):
+def responder(player, texto, *, authorization=None):
     """Manda a resposta no chat publico, mencionando o jogador."""
     payload = (
         'tellraw @a ["",'
@@ -1316,7 +1356,7 @@ def responder(player, texto):
         '{"text":' + json.dumps("@" + player + " ") + ',"color":"yellow","bold":true},'
         '{"text":' + json.dumps(texto) + ',"color":"gray"}]'
     )
-    rcon(payload)
+    rcon(payload, authorization=authorization)
 
 
 def main():
@@ -1367,7 +1407,11 @@ def main():
         if not partes:
             continue
         try:
-            responder(player, " ".join(partes))
+            responder(
+                player,
+                " ".join(partes),
+                authorization=authorize_action("resposta a mencao direta do jogador"),
+            )
             cooldowns[player] = now
             with open(REPLY_LOG, "a") as f:
                 f.write(f"{stamp}\t{player}\tresposta\t{' '.join(partes)}\n")

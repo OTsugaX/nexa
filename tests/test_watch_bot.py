@@ -1,4 +1,5 @@
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -33,6 +34,20 @@ class TestWatchBot(unittest.TestCase):
         partes, top = wb.pensar("Teste", "qual a sua versao")
         self.assertEqual(top, "identidade")
         self.assertIn("NEXA 2.0", partes[0])
+
+    def test_follow_up_uses_player_context_and_confidence(self):
+        ctx = {"last_topic": "lag", "last_ts": time.time(), "asked": {}}
+        partes, top = wb.pensar("Teste", "e agora?", ctx)
+        self.assertEqual(top, "lag")
+        self.assertIn("Detalhe:", partes[0])
+        self.assertEqual(ctx["last_intent"], "follow_up")
+        self.assertGreaterEqual(ctx["last_confidence"], 0.7)
+
+    def test_unknown_fallback_is_deterministic(self):
+        first = wb.pensar("Teste", "blorp")
+        second = wb.pensar("Teste", "blorp")
+        self.assertEqual(first, second)
+        self.assertIn("Nao peguei", first[0][0])
 
 
 if __name__ == "__main__":
