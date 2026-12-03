@@ -35,6 +35,7 @@ DISCORD_WEBHOOK = str(BASE_DIR / "discord_webhook.txt")
 KB_PATH = str(DATA_DIR / "pack_kb.json")
 WEB_CACHE = str(CACHE_DIR / "web.json")
 DEVMODE_LOG = str(LOG_DIR / "devmode.log")
+OBSERVABILITY_FILE = str(DATA_DIR / "observability.json")
 
 # ------------------------------------------------------------------ env files
 def _ler_env(caminho: Path) -> dict[str, str]:
@@ -125,7 +126,6 @@ def sftp_credenciais() -> tuple[str, int, str, str]:
 def resumo() -> str:
     """Diagnostico sem segredos."""
     return (
-        f"home={BASE_DIR} data={DATA_DIR} log={LOG_DIR} "
         f"rcon={'ok' if rcon_ok() else 'faltando'} "
         f"sftp={'ok' if sftp_ok() else 'faltando'} "
         f"web={'searx' if SEARX_URL else ('brave' if BRAVE_KEY else 'publico')}"

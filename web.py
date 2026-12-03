@@ -35,6 +35,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 import config
+from observability import METRICS
 
 UA = "NEXA/2.0 (+https://github.com/nexa-mc/nexa)"
 _CACHE_LOCK = threading.Lock()
@@ -547,6 +548,7 @@ def _wikipedia(consulta: str, limite: int) -> list[Resultado]:
                 )
             ]
         except Exception:
+            METRICS.provider_failure("wikipedia")
             continue
     return []
 
@@ -584,6 +586,7 @@ def _ddg(consulta: str, limite: int) -> list[Resultado]:
     try:
         bruto = _get(f"https://html.duckduckgo.com/html/?q={q}")
     except Exception:
+        METRICS.provider_failure("ddg")
         return []
     texto = bruto.decode("utf-8", "replace")
     if "anomaly-modal" in texto or "challenge" in texto.lower():
@@ -711,14 +714,25 @@ def _pesquisar_com_prazo(
             expirou = True
             break
         try:
+            iniciado = time.monotonic()
+            falhou = False
             achados = provedor(consulta, limite)
         except Exception as erro:
             nome = getattr(provedor, "__name__", type(provedor).__name__)
+            falhou = True
             _LOG.info("provedor web %s falhou: %s", nome, type(erro).__name__)
             achados = []
             if time.monotonic() >= prazo:
+                METRICS.provider_call(
+                    nome, (time.monotonic() - iniciado) * 1000, failed=falhou
+                )
                 expirou = True
                 break
+        else:
+            nome = getattr(provedor, "__name__", type(provedor).__name__)
+        METRICS.provider_call(
+            nome, (time.monotonic() - iniciado) * 1000, failed=falhou
+        )
         if achados:
             resultados = [_sanitizar_resultado(r) for r in achados[:limite]]
             break

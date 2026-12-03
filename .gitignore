@@ -8,6 +8,7 @@ discord_webhook.txt
 # estado, cache e logs
 logs/
 data/cache/
+data/observability.json
 __pycache__/
 *.pyc
 devmode-backups/

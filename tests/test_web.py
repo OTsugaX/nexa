@@ -59,6 +59,22 @@ class TestWeb(unittest.TestCase):
             web.pesquisar("qual a capital da Franca", usar_cache=True)
             gravar.assert_not_called()
 
+    def test_falha_de_provedor_e_contabilizada_sem_rede(self):
+        def falha(_consulta, _limite):
+            raise TimeoutError
+
+        falha.__name__ = "_modrinth"
+        with mock.patch.object(web.config, "WEB_MAX_PROVIDERS", 1), \
+             mock.patch.object(web, "_CACHE", None), \
+             mock.patch.object(web, "_modrinth", falha), \
+             mock.patch.object(web, "METRICS") as metrics:
+            web.pesquisar("mod JEI", usar_cache=False)
+
+        metrics.provider_call.assert_called_once()
+        self.assertEqual(metrics.provider_call.call_args.args[0], "_modrinth")
+        self.assertGreater(metrics.provider_call.call_args.args[1], 0)
+        self.assertTrue(metrics.provider_call.call_args.kwargs["failed"])
+
     def test_http_200_json_simulado(self):
         response = io.BytesIO(b'{"hits":[{"title":"resultado"}]}')
         dns = [
