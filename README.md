@@ -97,13 +97,15 @@ Sem `NEXA_DEV_ALLOW_RESTART=1` (já vem no unit) o autopilot apenas diagnostica.
 ## Configuração
 
 Prioridade: **variável de ambiente > `*.env` > default**. Nenhum segredo é impresso em log.
+Configure SFTP com `NEXA_SFTP_HOST`, `NEXA_SFTP_USER` e `NEXA_SFTP_PASS` no ambiente
+ou em `sftp.env` (com permissão `600`); a porta é opcional e assume `22`. Credenciais
+do FileZilla não são importadas automaticamente.
 
 | Variável | Default | Para que serve |
 |---|---|---|
 | `NEXA_HOME` | pasta do `config.py` | raiz do projeto |
 | `NEXA_RCON_HOST` / `PORT` / `PASS` | `127.0.0.1:25575` / vazio | RCON do servidor |
 | `NEXA_SFTP_HOST` / `PORT` / `USER` / `PASS` | vazio | acesso ao `logs/latest.log` |
-| `NEXA_SFTP_XML` | FileZilla do usuário | fallback de credenciais (compatibilidade) |
 | `NEXA_WEB_TIMEOUT` | `6` | timeout de cada provedor |
 | `NEXA_WEB_TOTAL_TIMEOUT` | `8` | prazo total da busca; após expirar, a conversa recebe fallback |
 | `NEXA_WEB_CACHE_TTL` | `21600` | validade do cache web (6 h) |
