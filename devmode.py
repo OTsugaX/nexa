@@ -47,6 +47,8 @@ SENSIVEIS = {
     "id_ed25519",
 }
 SENSIVEIS_SUFIXO = (".key", ".pem", ".p12", ".pfx")
+# Diretorios que nunca podem ser lidos/escritos pelo modo dev.
+DIRS_BLOQUEADOS = {"devmode-backups", "logs", ".git", ".venv", ".ssh", ".config"}
 
 ALLOW_PREFIX = {
     "python": set(),
@@ -78,9 +80,23 @@ class DevMode:
     def _caminho(self, nome: str) -> Path:
         p = (self.root / nome).resolve()
         try:
-            p.relative_to(self.root)
+            rel = p.relative_to(self.root)
         except ValueError:
             raise DevError(f"fora da raiz: {nome}") from None
+        partes = rel.parts
+        if not partes:
+            raise DevError(f"caminho invalido: {nome}")
+        # Qualquer componente oculto e bloqueado (.git, .venv, .ssh, ...).
+        # Excecao unica: o .gitignore da raiz, que e um arquivo de projeto.
+        for parte in partes:
+            if parte.startswith("."):
+                if len(partes) == 1 and parte == ".gitignore":
+                    continue
+                raise DevError(f"componente oculto/bloqueado: {nome}")
+        if partes[0] in DIRS_BLOQUEADOS:
+            raise DevError(f"diretorio bloqueado: {nome}")
+        if len(partes) >= 2 and partes[0] == "data" and partes[1] == "cache":
+            raise DevError(f"cache bloqueado: {nome}")
         if p.name in SENSIVEIS or p.name.startswith(".") and p.name not in (".gitignore",):
             raise DevError(f"arquivo sensivel/bloqueado: {nome}")
         if p.name.endswith(SENSIVEIS_SUFIXO):
@@ -95,7 +111,7 @@ class DevMode:
                     "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
                     "acao": acao,
                     "ok": ok,
-                    "detalhe": detalhe[:500],
+                    "detalhe": config.redigir(detalhe)[:500],
                 }, ensure_ascii=False) + "\n")
         except OSError:
             pass

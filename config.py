@@ -12,9 +12,8 @@ Nenhum segredo e impresso em log. Use ``config.resumo()`` para diagnostico.
 """
 from __future__ import annotations
 
-import base64
 import os
-import xml.etree.ElementTree as ET
+import re
 from pathlib import Path
 
 # ------------------------------------------------------------------ caminhos
@@ -76,16 +75,17 @@ SFTP_HOST = os.environ.get("NEXA_SFTP_HOST", "")
 SFTP_PORT = int(os.environ.get("NEXA_SFTP_PORT", "22"))
 SFTP_USER = os.environ.get("NEXA_SFTP_USER", "")
 SFTP_PASS = os.environ.get("NEXA_SFTP_PASS", "")
-SFTP_XML = os.environ.get(
-    "NEXA_SFTP_XML", str(Path.home() / ".config/filezilla/sitemanager.xml")
-)
 
 # ------------------------------------------------------------------ web
 WEB_TIMEOUT = float(os.environ.get("NEXA_WEB_TIMEOUT", "6"))
+WEB_TOTAL_TIMEOUT = float(os.environ.get("NEXA_WEB_TOTAL_TIMEOUT", "8"))
 WEB_CACHE_TTL = int(os.environ.get("NEXA_WEB_CACHE_TTL", "21600"))  # 6 h
 WEB_MAX_RESULTS = int(os.environ.get("NEXA_WEB_MAX_RESULTS", "3"))
 WEB_AUTO = os.environ.get("NEXA_WEB_AUTO", "0") == "1"
 SEARX_URL = os.environ.get("NEXA_SEARX_URL", "").rstrip("/")
+# SearXNG costuma rodar em rede privada. Por padrao bloqueamos destinos privados
+# (protecao SSRF); esta flag libera SOMENTE o provedor SearXNG configurado.
+ALLOW_PRIVATE_SEARX = os.environ.get("NEXA_ALLOW_PRIVATE_SEARX", "0") == "1"
 BRAVE_KEY = os.environ.get("NEXA_BRAVE_KEY", "")
 MODRINTH_URL = os.environ.get("NEXA_MODRINTH_URL", "https://api.modrinth.com/v2")
 GITHUB_TOKEN = os.environ.get("NEXA_GITHUB_TOKEN", "")
@@ -94,6 +94,12 @@ GITHUB_TOKEN = os.environ.get("NEXA_GITHUB_TOKEN", "")
 DEV_ROOT = Path(os.environ.get("NEXA_DEV_ROOT", BASE_DIR)).resolve()
 DEV_ALLOW_RESTART = os.environ.get("NEXA_DEV_ALLOW_RESTART", "0") == "1"
 DEV_SERVICE = os.environ.get("NEXA_DEV_SERVICE", "nexa-chat.service")
+
+# Tempo maximo que o daemon espera por uma resposta (inclusive busca web).
+PENSAR_TIMEOUT = float(os.environ.get("NEXA_PENSAR_TIMEOUT", "20"))
+
+# Limite de leitura por ciclo do log remoto (evita puxar GB de uma vez).
+MAX_LEITURA_LOG = int(os.environ.get("NEXA_MAX_LEITURA_LOG", "2000000"))
 
 
 def garantir_dirs() -> None:
@@ -106,35 +112,39 @@ def rcon_ok() -> bool:
 
 
 def sftp_ok() -> bool:
-    if SFTP_HOST and SFTP_USER:
-        return True
-    return bool(SFTP_XML and Path(SFTP_XML).exists())
+    return bool(SFTP_HOST and SFTP_USER)
 
 
 def sftp_credenciais() -> tuple[str, int, str, str]:
     """Retorna (host, porta, usuario, senha).
 
-    Prioridade: env > sftp.env > FileZilla sitemanager.xml (compatibilidade).
+    Prioridade: ambiente > sftp.env. O fallback antigo do FileZilla foi
+    removido: credencial de producao nao deve ser lida de arquivo de terceiro.
     """
     if SFTP_HOST and SFTP_USER:
         return SFTP_HOST, SFTP_PORT, SFTP_USER, SFTP_PASS
-
-    xml = Path(SFTP_XML)
-    if xml.exists():
-        try:
-            srv = ET.parse(xml).find(".//Server")
-            if srv is not None:
-                return (
-                    srv.findtext("Host") or "",
-                    int(srv.findtext("Port") or 22),
-                    srv.findtext("User") or "",
-                    base64.b64decode(srv.findtext("Pass") or "").decode(),
-                )
-        except Exception:
-            pass
     raise RuntimeError(
-        "SFTP nao configurado: defina NEXA_SFTP_HOST/USER/PASS ou aponte NEXA_SFTP_XML"
+        "SFTP nao configurado: defina NEXA_SFTP_HOST/USER/PASS em sftp.env "
+        "ou no ambiente (fallback do FileZilla removido)"
     )
+
+
+# ------------------------------------------------------------------ redaction
+_REDACT = (
+    (re.compile(r"discord(?:app)?\.com/api/webhooks/\S+", re.I), "<webhook>"),
+    (re.compile(r"(NEXA_[A-Z0-9_]*(?:PASS|KEY|TOKEN)\s*[=:]\s*)\S+", re.I), r"\1<redacted>"),
+    (re.compile(r"((?:RCON|SFTP)_PASS\s*[=:]\s*)\S+", re.I), r"\1<redacted>"),
+    (re.compile(r"\bgh[oprsu]_[A-Za-z0-9]{20,}", re.I), "<token>"),
+)
+
+
+def redigir(texto: str) -> str:
+    """Remove segredos conhecidos antes de qualquer log/print."""
+    if not texto:
+        return ""
+    for padrao, troca in _REDACT:
+        texto = padrao.sub(troca, texto)
+    return texto
 
 
 def resumo() -> str:

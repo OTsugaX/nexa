@@ -839,9 +839,10 @@ def _texto_jogadores():
 
 def _texto_ranking_bases():
     return (
-        "Ranking por block entity: 1o The Beyond, 753 BEs num chunk so; 2o Megabase, ~430 "
-        "BEs (296 ender gates, 10 fornalhas, 207 paineis); 3o Base 2, ~156 BEs com clickers. "
-        "The Beyond e o pior porque esta tudo no mesmo chunk."
+        "Ranking de block entities por base:\n"
+        "1o) The Beyond — 753 BEs no mesmo chunk (o pior).\n"
+        "2o) Megabase (Overworld) — ~430 BEs (296 ender gates, 10 fornalhas, 207 paineis).\n"
+        "3o) Base 2 (Overworld) — ~156 BEs com clickers."
     )
 
 

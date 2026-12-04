@@ -17,9 +17,11 @@ credencial e registrada em log.
 from __future__ import annotations
 
 import html
+import ipaddress
 import json
 import os
 import re
+import socket
 import threading
 import time
 import urllib.error
@@ -35,6 +37,9 @@ _CACHE_LOCK = threading.Lock()
 _RATE_LOCK = threading.Lock()
 _ULTIMO: dict[str, float] = {}
 _CACHE: dict[str, dict] | None = None
+# Prazo total (monotonic) da busca no thread atual; usado por _get.
+_PRAZO = threading.local()
+MAX_REDIRECTS = 5
 
 
 @dataclass
